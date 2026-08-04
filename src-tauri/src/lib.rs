@@ -1,0 +1,705 @@
+mod scanner;
+
+use scanner::{add_project, LogEntry, Project, RunningProcess, RUNNING_PROCESSES};
+use std::collections::HashMap;
+use std::io::BufRead;
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, RunEvent,
+};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
+use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+
+fn get_settings_path(app: &tauri::AppHandle) -> std::path::PathBuf {
+    let mut path = app.path().app_data_dir().unwrap_or_default();
+    path.push("settings.json");
+    path
+}
+
+fn get_runtime_path(app: &tauri::AppHandle) -> std::path::PathBuf {
+    let mut path = app.path().app_data_dir().unwrap_or_default();
+    path.push("runtime.json");
+    path
+}
+
+fn get_logs_dir_path(app: &tauri::AppHandle) -> std::path::PathBuf {
+    let mut path = app.path().app_data_dir().unwrap_or_default();
+    path.push("logs");
+    path
+}
+
+fn command(program: &str, args: &[&str]) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+fn kill_pid_tree(pid: u32) {
+    let _ = command("taskkill", &["/PID", &pid.to_string(), "/T", "/F"]).output();
+}
+
+fn insert_running(app: &tauri::AppHandle, name: &str, pid: u32, port: Option<u16>) {
+    let ts = scanner::now_ts();
+    {
+        let mut running = RUNNING_PROCESSES.lock().unwrap();
+        running.insert(
+            name.to_string(),
+            RunningProcess {
+                pid,
+                port,
+                start_time: std::time::Instant::now(),
+            },
+        );
+    }
+    scanner::set_running_record(
+        name,
+        scanner::RunningRecord {
+            pid,
+            port,
+            started_at: ts,
+        },
+    );
+    let _ = scanner::save_runtime(&get_runtime_path(app));
+}
+
+fn remove_running(app: &tauri::AppHandle, name: &str) {
+    {
+        let mut running = RUNNING_PROCESSES.lock().unwrap();
+        running.remove(name);
+    }
+    scanner::remove_running_record(name);
+    let _ = scanner::save_runtime(&get_runtime_path(app));
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn scan_projects() -> Vec<Project> {
+    let mut projects = Vec::new();
+    let scan_dirs = scanner::get_scan_directories();
+
+    for scan_dir in scan_dirs {
+        if let Ok(entries) = std::fs::read_dir(&scan_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let dir_name = path.file_name().unwrap().to_string_lossy().to_string();
+                if dir_name.starts_with('.') || dir_name == "node_modules" || dir_name == "dev-manager" {
+                    continue;
+                }
+                if scanner::is_path_excluded(&path) {
+                    continue;
+                }
+                let group = dir_name.clone();
+
+                let pkg_path = path.join("package.json");
+                if pkg_path.exists() {
+                    scanner::add_project(&mut projects, &dir_name, &group, &path, &pkg_path);
+                } else {
+                    if let Ok(sub_entries) = std::fs::read_dir(&path) {
+                        for sub in sub_entries.flatten() {
+                            let sub_path = sub.path();
+                            if !sub_path.is_dir() {
+                                continue;
+                            }
+                            let sub_name = sub.file_name().to_string_lossy().to_string();
+                            if sub_name.starts_with('.') || sub_name == "node_modules" {
+                                continue;
+                            }
+                            if scanner::is_path_excluded(&sub_path) {
+                                continue;
+                            }
+                            let sub_pkg = sub_path.join("package.json");
+                            if sub_pkg.exists() {
+                                let full_name = format!("{}/{}", dir_name, sub_name);
+                                add_project(&mut projects, &full_name, &group, &sub_path, &sub_pkg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let running = RUNNING_PROCESSES.lock().unwrap();
+    for project in &mut projects {
+        if let Some(info) = running.get(&project.name) {
+            project.status = "running".to_string();
+            project.pid = Some(info.pid);
+            project.uptime_seconds = Some(info.start_time.elapsed().as_secs_f64());
+        }
+    }
+    drop(running);
+
+    let records = scanner::running_records();
+    let now = scanner::now_ts();
+    for project in &mut projects {
+        if project.status == "running" {
+            continue;
+        }
+        if let Some(rec) = records.get(&project.name) {
+            if let Some(port) = rec.port {
+                if scanner::is_port_open(port) {
+                    project.status = "running".to_string();
+                    project.pid = Some(rec.pid);
+                    project.uptime_seconds = Some((now - rec.started_at).max(0.0));
+                }
+            }
+        }
+    }
+
+    projects
+}
+
+fn spawn_output_monitor(
+    app: tauri::AppHandle,
+    name: String,
+    mut child: std::process::Child,
+    on_exit: Option<Box<dyn FnOnce(&tauri::AppHandle) + Send + 'static>>,
+) {
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let stdout_handle = if let Some(stdout) = stdout {
+        let app_clone = app.clone();
+        let name_clone = name.clone();
+        Some(std::thread::spawn(move || {
+            let reader = std::io::BufReader::new(stdout);
+            for line in reader.lines().flatten() {
+                let ts = scanner::now_ts();
+                scanner::append_log(&name_clone, "stdout", &line, ts);
+                let _ = app_clone.emit("process-log", serde_json::json!({
+                    "project": name_clone,
+                    "stream": "stdout",
+                    "message": line,
+                    "timestamp": ts,
+                }));
+            }
+        }))
+    } else {
+        None
+    };
+
+    let stderr_handle = if let Some(stderr) = stderr {
+        let app_clone = app.clone();
+        let name_clone = name.clone();
+        Some(std::thread::spawn(move || {
+            let reader = std::io::BufReader::new(stderr);
+            for line in reader.lines().flatten() {
+                let ts = scanner::now_ts();
+                scanner::append_log(&name_clone, "stderr", &line, ts);
+                let _ = app_clone.emit("process-log", serde_json::json!({
+                    "project": name_clone,
+                    "stream": "stderr",
+                    "message": line,
+                    "timestamp": ts,
+                }));
+            }
+        }))
+    } else {
+        None
+    };
+
+    let app_for_wait = app.clone();
+    let name_for_wait = name.clone();
+    std::thread::spawn(move || {
+        if let Some(h) = stdout_handle {
+            let _ = h.join();
+        }
+        if let Some(h) = stderr_handle {
+            let _ = h.join();
+        }
+        let _ = child.wait();
+        if let Some(f) = on_exit {
+            f(&app_for_wait);
+        }
+        let _ = app_for_wait.emit("process-exited", serde_json::json!({
+            "project": name_for_wait,
+            "timestamp": scanner::now_ts(),
+        }));
+    });
+}
+
+fn spawn_process_monitor(app: tauri::AppHandle, name: String, child: std::process::Child) {
+    let app_clone = app.clone();
+    spawn_output_monitor(app, name.clone(), child, Some(Box::new(move |app| {
+        let mut running = RUNNING_PROCESSES.lock().unwrap();
+        running.remove(&name);
+        drop(running);
+        scanner::remove_running_record(&name);
+        let _ = scanner::save_runtime(&get_runtime_path(app));
+        let _ = app_clone.notification()
+            .builder()
+            .title("Project stopped")
+            .body(format!("{} has exited", name))
+            .show();
+    })));
+}
+
+fn spawn_install_monitor(app: tauri::AppHandle, name: String, child: std::process::Child) {
+    let app_clone = app.clone();
+    let name_clone = name.clone();
+    spawn_output_monitor(app, name.clone(), child, Some(Box::new(move |_app| {
+        let _ = app_clone.emit("install-finished", serde_json::json!({
+            "project": name_clone,
+            "timestamp": scanner::now_ts(),
+        }));
+        let _ = app_clone.notification()
+            .builder()
+            .title("Install finished")
+            .body(format!("npm install completed for {}", name_clone))
+            .show();
+    })));
+}
+
+fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+    let projects = scan_projects();
+    let project = projects.iter().find(|p| p.name == name).ok_or("Project not found")?.clone();
+
+    let mut script = project.dev_script.clone();
+    let cwd = project.path.clone();
+    let mut port = project.port;
+
+    let settings = scanner::current_settings();
+    if let Some(ov) = settings.overrides.get(name) {
+        if let Some(s) = &ov.dev_script {
+            script = s.clone();
+        }
+        if let Some(p) = ov.port {
+            port = Some(p);
+        }
+    }
+
+    let mut extra_env: Vec<(String, String)> = Vec::new();
+    if let Some(ov) = settings.overrides.get(name) {
+        if let Some(env) = &ov.env {
+            extra_env = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        }
+    }
+
+    if let Some(p) = port {
+        if scanner::is_port_open(p) {
+            if let Some(free) = scanner::get_free_port(p + 1) {
+                port = Some(free);
+                extra_env.push(("PORT".to_string(), free.to_string()));
+                let _ = settings.overrides.get(name);
+            }
+        }
+    }
+
+    let mut cmd = command("cmd", &["/c", "npm", "run", &script]);
+    if let Some(p) = port {
+        if settings.overrides.get(name).and_then(|o| o.port).is_none() {
+            cmd.arg("--").arg("--port").arg(p.to_string());
+        }
+    }
+    for (k, v) in &extra_env {
+        cmd.env(k, v);
+    }
+
+    let child = cmd
+        .current_dir(&cwd)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to start: {}", e))?;
+
+    let pid = child.id();
+    insert_running(&app, name, pid, port);
+
+    let ts = scanner::now_ts();
+    let _ = app.emit("process-started", serde_json::json!({
+        "project": name,
+        "pid": pid,
+        "port": port,
+        "timestamp": ts,
+    }));
+
+    spawn_process_monitor(app, name.to_string(), child);
+
+    Ok(())
+}
+
+#[tauri::command]
+fn start_project(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+    {
+        let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
+        if running.contains_key(name) {
+            return Ok(());
+        }
+    }
+    if let Some(rec) = scanner::running_records().get(name) {
+        if let Some(port) = rec.port {
+            if scanner::is_port_open(port) {
+                return Ok(());
+            }
+        }
+    }
+    start_project_internal(app, name)
+}
+
+#[tauri::command]
+fn stop_project(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+    let pid = {
+        let mut running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
+        running.remove(name).map(|p| p.pid)
+    };
+    let pid = match pid {
+        Some(p) => p,
+        None => scanner::running_records()
+            .get(name)
+            .map(|r| r.pid)
+            .ok_or("Project is not running")?,
+    };
+    kill_pid_tree(pid);
+    remove_running(&app, name);
+    Ok(())
+}
+
+#[tauri::command]
+fn restart_project(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+    {
+        let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
+        if running.contains_key(name) {
+            drop(running);
+            stop_project(app.clone(), name)?;
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    start_project(app, name)
+}
+
+#[tauri::command]
+fn install_deps(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+    let projects = scan_projects();
+    let project = projects.iter().find(|p| p.name == name).ok_or("Project not found")?.clone();
+
+    let child = command("cmd", &["/c", "npm", "install"])
+        .current_dir(&project.path)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to install deps: {}", e))?;
+
+    let ts = scanner::now_ts();
+    let _ = app.emit("install-started", serde_json::json!({
+        "project": name,
+        "timestamp": ts,
+    }));
+
+    spawn_install_monitor(app, name.to_string(), child);
+    Ok(())
+}
+
+fn stop_all_internal(app: &tauri::AppHandle) {
+    let procs: Vec<u32> = {
+        let mut running = RUNNING_PROCESSES.lock().unwrap();
+        running.drain().map(|(_, p)| p.pid).collect()
+    };
+    let records = scanner::running_records();
+    for (_, rec) in records {
+        if !procs.contains(&rec.pid) {
+            kill_pid_tree(rec.pid);
+        }
+    }
+    for pid in procs {
+        kill_pid_tree(pid);
+    }
+    scanner::clear_running_records();
+    let _ = scanner::save_runtime(&get_runtime_path(app));
+}
+
+#[tauri::command]
+fn start_all(app: tauri::AppHandle) -> Result<(), String> {
+    let projects = scan_projects();
+    for project in projects {
+        if project.status == "stopped" {
+            let running = RUNNING_PROCESSES.lock().unwrap();
+            if !running.contains_key(&project.name) {
+                drop(running);
+                let _ = start_project_internal(app.clone(), &project.name);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_all(app: tauri::AppHandle) -> Result<(), String> {
+    stop_all_internal(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn check_health(name: String) -> Result<String, String> {
+    let port = {
+        let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
+        running
+            .get(&name)
+            .and_then(|i| i.port)
+            .or_else(|| scanner::running_records().get(&name).and_then(|r| r.port))
+    };
+    match port {
+        Some(port) if scanner::is_port_open(port) => Ok("ready".to_string()),
+        Some(_) => Ok("starting".to_string()),
+        None => Ok("stopped".to_string()),
+    }
+}
+
+#[tauri::command]
+fn get_settings(app: tauri::AppHandle) -> scanner::AppSettings {
+    let path = get_settings_path(&app);
+    scanner::load_settings(&path)
+}
+
+#[tauri::command]
+fn save_settings(app: tauri::AppHandle, settings: scanner::AppSettings) -> Result<(), String> {
+    let path = get_settings_path(&app);
+    scanner::save_settings(&path, &settings)?;
+    let _ = app.emit("settings-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn open_in_explorer(path: String) -> Result<(), String> {
+    let _ = command("explorer", &[&path])
+        .spawn()
+        .map_err(|e| format!("Failed to open explorer: {}", e))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_in_vscode(path: String) -> Result<(), String> {
+    let _ = command("code", &[&path])
+        .spawn()
+        .map_err(|e| format!("Failed to open VS Code: {}", e))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_project_logs(name: String) -> Vec<LogEntry> {
+    scanner::get_logs(&name)
+}
+
+#[tauri::command]
+fn get_all_logs() -> Vec<LogEntry> {
+    scanner::get_all_logs()
+}
+
+#[tauri::command]
+fn get_logs_dir(_app: tauri::AppHandle) -> Result<String, String> {
+    scanner::get_logs_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .ok_or_else(|| "Logs directory not initialized".to_string())
+}
+
+#[tauri::command]
+fn open_logs_folder(_app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(dir) = scanner::get_logs_dir() {
+        let _ = command("explorer", &[&dir.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("Failed to open logs folder: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        app.autolaunch().enable().map_err(|e| e.to_string())?;
+    } else {
+        app.autolaunch().disable().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn is_autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+lazy_static::lazy_static! {
+    static ref SYSINFO: std::sync::Mutex<sysinfo::System> = std::sync::Mutex::new(sysinfo::System::new());
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct ProcessStat {
+    pid: u32,
+    cpu: f32,
+    memory: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct ResourceStats {
+    system_cpu: f32,
+    total_memory: u64,
+    used_memory: u64,
+    processes: HashMap<String, ProcessStat>,
+}
+
+#[tauri::command]
+fn get_resource_stats() -> ResourceStats {
+    let mut sys = SYSINFO.lock().unwrap();
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+    sys.refresh_processes();
+
+    let system_cpu = sys.global_cpu_info().cpu_usage();
+    let total_memory = sys.total_memory();
+    let used_memory = sys.used_memory();
+
+    let mut processes = HashMap::new();
+    let running: Vec<(String, u32)> = {
+        let running = RUNNING_PROCESSES.lock().unwrap();
+        running.iter().map(|(k, v)| (k.clone(), v.pid)).collect()
+    };
+    for (name, pid) in running {
+        if let Some(proc) = sys.process(sysinfo::Pid::from_u32(pid)) {
+            processes.insert(
+                name,
+                ProcessStat {
+                    pid,
+                    cpu: proc.cpu_usage(),
+                    memory: proc.memory(),
+                },
+            );
+        }
+    }
+
+    ResourceStats {
+        system_cpu,
+        total_memory,
+        used_memory,
+        processes,
+    }
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "Show Dev Server Manager", true, None::<&str>)?;
+    let start_all_item = MenuItem::with_id(app, "start_all", "Start All", true, None::<&str>)?;
+    let stop_all_item = MenuItem::with_id(app, "stop_all", "Stop All", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[&show_item, &start_all_item, &stop_all_item, &separator, &quit_item],
+    )?;
+
+    TrayIconBuilder::with_id("main-tray")
+        .icon(app.default_window_icon().unwrap().clone())
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "start_all" => {
+                let _ = start_all(app.clone());
+            }
+            "stop_all" => {
+                let _ = stop_all(app.clone());
+            }
+            "quit" => {
+                let handle = app.clone();
+                let _ = handle.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_shortcut(Shortcut::new(
+                    Some(Modifiers::CONTROL | Modifiers::SHIFT),
+                    Code::KeyS,
+                ))
+                .unwrap()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        show_main_window(app);
+                    }
+                })
+                .build(),
+        )
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let logs_dir = get_logs_dir_path(&handle);
+            let _ = std::fs::create_dir_all(&logs_dir);
+            scanner::set_logs_dir(logs_dir);
+            scanner::load_settings(&get_settings_path(&handle));
+            scanner::load_runtime(&get_runtime_path(&handle));
+            let settings = scanner::load_settings(&get_settings_path(&handle));
+            for name in &settings.auto_start {
+                let _ = start_project_internal(handle.clone(), name);
+            }
+            let _ = build_tray(app);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            scan_projects,
+            start_project,
+            stop_project,
+            restart_project,
+            install_deps,
+            start_all,
+            stop_all,
+            check_health,
+            get_settings,
+            save_settings,
+            open_in_explorer,
+            open_in_vscode,
+            get_project_logs,
+            get_all_logs,
+            get_logs_dir,
+            open_logs_folder,
+            set_autostart,
+            is_autostart_enabled,
+            get_resource_stats,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            stop_all_internal(handle);
+        }
+    });
+}
