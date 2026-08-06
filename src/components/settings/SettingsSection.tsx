@@ -1,7 +1,8 @@
 import { ReactNode } from "react";
+import type { LucideIcon } from "../ui/icons";
 
 interface SettingsSectionProps {
-  icon: string;
+  icon: LucideIcon;
   iconTone?: string;
   title: string;
   description: string;
@@ -9,7 +10,7 @@ interface SettingsSectionProps {
 }
 
 export default function SettingsSection({
-  icon,
+  icon: Icon,
   iconTone = "text-primary",
   title,
   description,
@@ -18,7 +19,7 @@ export default function SettingsSection({
   return (
     <section className="bg-surface-container-low border border-outline-variant/50 rounded-2xl p-xl flex flex-col gap-md shadow-sm">
       <div className="flex items-center gap-md">
-        <span className={`material-symbols-outlined text-[24px] ${iconTone}`}>{icon}</span>
+        <Icon className={`w-6 h-6 ${iconTone}`} />
         <div>
           <h3 className="font-title-md text-title-md text-on-surface font-semibold">{title}</h3>
           <p className="font-body-sm text-on-surface-variant">{description}</p>

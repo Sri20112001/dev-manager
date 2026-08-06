@@ -3,11 +3,14 @@ export interface Project {
   path: string;
   group: string;
   dev_script: string;
+  available_scripts: string[];
   port: number | null;
   framework: string;
   status: "running" | "stopped";
   pid: number | null;
   uptime_seconds: number | null;
+  runtime: string;
+  last_run: number | null;
 }
 
 export type HealthStatus = "stopped" | "starting" | "ready";

@@ -1,4 +1,5 @@
 import { ReactNode } from "react";
+import { X } from "../ui/icons";
 
 interface ListItemProps {
   children: ReactNode;
@@ -17,7 +18,7 @@ export default function ListItem({ children, onRemove, hoverTone = "hover:border
           onClick={onRemove}
           className="p-1 text-on-surface-variant hover:text-error hover:bg-error/10 rounded-lg transition-colors shrink-0 ml-md"
         >
-          <span className="material-symbols-outlined text-[18px]">close</span>
+          <X className="w-[18px] h-[18px]" />
         </button>
       )}
     </div>

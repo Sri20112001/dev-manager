@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useProjects } from "../context/ProjectsContext";
-import ProjectTree from "../components/ProjectTree";
-import SearchBar from "../components/SearchBar";
-import ConfirmDialog from "../components/ConfirmDialog";
-import { useToast } from "../components/Toast";
+import ProjectTree from "../components/project/ProjectTree";
+import SearchBar, { SortKey } from "../components/ui/SearchBar";
+import ConfirmDialog from "../components/ui/ConfirmDialog";
+import { FolderX } from "../components/ui/icons";
+import { useToast } from "../components/ui/Toast";
 
 type Filter = "all" | "running" | "stopped";
 
@@ -31,20 +32,35 @@ export default function Dashboard() {
   const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [framework, setFramework] = useState("all");
+  const [sort, setSort] = useState<SortKey>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [confirmStopAll, setConfirmStopAll] = useState(false);
 
-  const filtered = projects.filter((p) => {
+  const frameworks = useMemo(
+    () => [...new Set(projects.map((p) => p.framework))].sort((a, b) => a.localeCompare(b)),
+    [projects]
+  );
+
+  const filtered = useMemo(() => {
     const q = search.toLowerCase();
-    const matchesSearch =
-      p.name.toLowerCase().includes(q) ||
-      p.framework.toLowerCase().includes(q) ||
-      p.group.toLowerCase().includes(q);
-    const matchesFilter =
-      filter === "all" ||
-      (filter === "running" && p.status === "running") ||
-      (filter === "stopped" && p.status === "stopped");
-    return matchesSearch && matchesFilter;
-  });
+    return projects.filter((p) => {
+      const matchesSearch =
+        p.name.toLowerCase().includes(q) ||
+        p.framework.toLowerCase().includes(q) ||
+        p.group.toLowerCase().includes(q);
+      const matchesFilter =
+        filter === "all" ||
+        (filter === "running" && p.status === "running") ||
+        (filter === "stopped" && p.status === "stopped");
+      const matchesFramework = framework === "all" || p.framework === framework;
+      return matchesSearch && matchesFilter && matchesFramework;
+    });
+  }, [projects, search, filter, framework]);
+
+  const sorted = useMemo(() => {
+    return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+  }, [filtered]);
 
   const runningCount = projects.filter((p) => p.status === "running").length;
 
@@ -100,6 +116,13 @@ export default function Dashboard() {
         onSearchChange={setSearch}
         filter={filter}
         onFilterChange={setFilter}
+        frameworks={frameworks}
+        framework={framework}
+        onFrameworkChange={setFramework}
+        sort={sort}
+        onSortChange={setSort}
+        sortDir={sortDir}
+        onSortDirChange={setSortDir}
       />
 
       {loading ? (
@@ -110,14 +133,16 @@ export default function Dashboard() {
         </div>
       ) : filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 text-on-surface-variant">
-          <span className="material-symbols-outlined text-6xl mb-4">folder_off</span>
+          <FolderX className="text-6xl mb-4" />
           <p className="font-headline-md text-headline-md">No projects found</p>
           <p className="font-body-sm text-body-sm">Try adjusting your search or filter</p>
         </div>
       ) : (
         <ProjectTree
-          projects={filtered}
+          projects={sorted}
           health={health}
+          sortKey={sort}
+          sortDir={sortDir}
           onStart={handleStart}
           onStop={handleStop}
           onRestart={handleRestart}

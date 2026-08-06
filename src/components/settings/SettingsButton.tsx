@@ -1,20 +1,23 @@
 import { ReactNode } from "react";
+import type { LucideIcon } from "../ui/icons";
 
 type Tone = "primary" | "surface";
 
 interface SettingsButtonProps {
   tone?: Tone;
-  icon?: string;
+  icon?: LucideIcon;
   onClick?: () => void;
   className?: string;
+  disabled?: boolean;
   children: ReactNode;
 }
 
 export default function SettingsButton({
   tone = "surface",
-  icon,
+  icon: Icon,
   onClick,
   className = "",
+  disabled = false,
   children,
 }: SettingsButtonProps) {
   const styles: Record<Tone, string> = {
@@ -24,9 +27,10 @@ export default function SettingsButton({
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-xs px-lg py-2 rounded-xl text-label-md font-medium transition-all whitespace-nowrap ${styles[tone]} ${className}`}
+      disabled={disabled}
+      className={`flex items-center gap-xs px-lg py-2 rounded-xl text-label-md font-medium transition-all whitespace-nowrap disabled:opacity-50 disabled:pointer-events-none ${styles[tone]} ${className}`}
     >
-      {icon && <span className="material-symbols-outlined text-[18px]">{icon}</span>}
+      {Icon && <Icon className="w-[18px] h-[18px]" />}
       {children}
     </button>
   );

@@ -30,6 +30,12 @@ fn get_logs_dir_path(app: &tauri::AppHandle) -> std::path::PathBuf {
     path
 }
 
+fn get_history_path(app: &tauri::AppHandle) -> std::path::PathBuf {
+    let mut path = app.path().app_data_dir().unwrap_or_default();
+    path.push("history.json");
+    path
+}
+
 fn command(program: &str, args: &[&str]) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
     cmd.args(args);
@@ -39,6 +45,43 @@ fn command(program: &str, args: &[&str]) -> std::process::Command {
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     cmd
+}
+
+fn find_venv_python(project_dir: &str) -> Option<std::path::PathBuf> {
+    for name in [".venv", "venv"] {
+        #[cfg(target_os = "windows")]
+        let candidate = std::path::Path::new(project_dir)
+            .join(name)
+            .join("Scripts")
+            .join("python.exe");
+        #[cfg(not(target_os = "windows"))]
+        let candidate = std::path::Path::new(project_dir).join(name).join("bin").join("python");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn build_python_install_command(path: &str) -> String {
+    let venv = ".venv";
+    let venv_dir = std::path::Path::new(path).join(venv);
+    let has_req = std::path::Path::new(path).join("requirements.txt").is_file();
+    let has_pyproj = std::path::Path::new(path).join("pyproject.toml").is_file();
+
+    let mut parts: Vec<String> = Vec::new();
+    if !venv_dir.exists() {
+        parts.push("python -m venv .venv".to_string());
+    }
+    let pip = format!("{}\\Scripts\\python -m pip", venv);
+    if has_req {
+        parts.push(format!("{} install -r requirements.txt", pip));
+    } else if has_pyproj {
+        parts.push(format!("{} install -e .", pip));
+    } else {
+        parts.push(format!("{} install", pip));
+    }
+    parts.join(" && ")
 }
 
 fn kill_pid_tree(pid: u32) {
@@ -110,6 +153,8 @@ fn scan_projects() -> Vec<Project> {
                 let pkg_path = path.join("package.json");
                 if pkg_path.exists() {
                     scanner::add_project(&mut projects, &dir_name, &group, &path, &pkg_path);
+                } else if let Some(py) = scanner::detect_python(&path, &dir_name, &group) {
+                    projects.push(py);
                 } else {
                     if let Ok(sub_entries) = std::fs::read_dir(&path) {
                         for sub in sub_entries.flatten() {
@@ -128,10 +173,27 @@ fn scan_projects() -> Vec<Project> {
                             if sub_pkg.exists() {
                                 let full_name = format!("{}/{}", dir_name, sub_name);
                                 add_project(&mut projects, &full_name, &group, &sub_path, &sub_pkg);
+                            } else {
+                                let full_name = format!("{}/{}", dir_name, sub_name);
+                                if let Some(py) = scanner::detect_python(&sub_path, &full_name, &group) {
+                                    projects.push(py);
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    let settings = scanner::current_settings();
+    for project in &mut projects {
+        if let Some(ov) = settings.overrides.get(&project.name) {
+            if let Some(p) = ov.port {
+                project.port = Some(p);
+            }
+            if let Some(s) = &ov.dev_script {
+                project.dev_script = s.clone();
             }
         }
     }
@@ -163,6 +225,13 @@ fn scan_projects() -> Vec<Project> {
         }
     }
 
+    let history = scanner::run_history_map();
+    for project in &mut projects {
+        if let Some(ts) = history.get(&project.name) {
+            project.last_run = Some(*ts);
+        }
+    }
+
     projects
 }
 
@@ -181,6 +250,7 @@ fn spawn_output_monitor(
         Some(std::thread::spawn(move || {
             let reader = std::io::BufReader::new(stdout);
             for line in reader.lines().flatten() {
+                let line = scanner::strip_ansi(&line);
                 let ts = scanner::now_ts();
                 scanner::append_log(&name_clone, "stdout", &line, ts);
                 let _ = app_clone.emit("process-log", serde_json::json!({
@@ -201,6 +271,7 @@ fn spawn_output_monitor(
         Some(std::thread::spawn(move || {
             let reader = std::io::BufReader::new(stderr);
             for line in reader.lines().flatten() {
+                let line = scanner::strip_ansi(&line);
                 let ts = scanner::now_ts();
                 scanner::append_log(&name_clone, "stderr", &line, ts);
                 let _ = app_clone.emit("process-log", serde_json::json!({
@@ -262,7 +333,7 @@ fn spawn_install_monitor(app: tauri::AppHandle, name: String, child: std::proces
         let _ = app_clone.notification()
             .builder()
             .title("Install finished")
-            .body(format!("npm install completed for {}", name_clone))
+            .body(format!("Dependencies installed for {}", name_clone))
             .show();
     })));
 }
@@ -302,10 +373,21 @@ fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), Strin
         }
     }
 
-    let mut cmd = command("cmd", &["/c", "npm", "run", &script]);
-    if let Some(p) = port {
-        if settings.overrides.get(name).and_then(|o| o.port).is_none() {
-            cmd.arg("--").arg("--port").arg(p.to_string());
+    let mut cmd;
+    if project.runtime == "python" {
+        let python_prog = find_venv_python(&cwd)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "python".to_string());
+        cmd = command(&python_prog, &["-m", "uvicorn", &script, "--host", "127.0.0.1"]);
+        if let Some(p) = port {
+            cmd.arg("--port").arg(p.to_string());
+        }
+    } else {
+        cmd = command("cmd", &["/c", "npm", "run", &script]);
+        if let Some(p) = port {
+            if settings.overrides.get(name).and_then(|o| o.port).is_none() {
+                cmd.arg("--").arg("--port").arg(p.to_string());
+            }
         }
     }
     for (k, v) in &extra_env {
@@ -321,6 +403,8 @@ fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), Strin
 
     let pid = child.id();
     insert_running(&app, name, pid, port);
+    scanner::record_run(name, scanner::now_ts());
+    let _ = scanner::save_history(&get_history_path(&app));
 
     let ts = scanner::now_ts();
     let _ = app.emit("process-started", serde_json::json!({
@@ -389,7 +473,13 @@ fn install_deps(app: tauri::AppHandle, name: &str) -> Result<(), String> {
     let projects = scan_projects();
     let project = projects.iter().find(|p| p.name == name).ok_or("Project not found")?.clone();
 
-    let child = command("cmd", &["/c", "npm", "install"])
+    let install_cmd = if project.runtime == "python" {
+        build_python_install_command(&project.path)
+    } else {
+        "npm install".to_string()
+    };
+
+    let child = command("cmd", &["/c", &install_cmd])
         .current_dir(&project.path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -462,6 +552,25 @@ fn check_health(name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn list_subdirectories(path: String) -> Result<Vec<String>, String> {
+    let entries = std::fs::read_dir(&path).map_err(|e| e.to_string())?;
+    let mut dirs = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(name) = p.file_name().map(|f| f.to_string_lossy().to_string()) {
+                if name.starts_with('.') || name == "node_modules" {
+                    continue;
+                }
+                dirs.push(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    dirs.sort();
+    Ok(dirs)
+}
+
+#[tauri::command]
 fn get_settings(app: tauri::AppHandle) -> scanner::AppSettings {
     let path = get_settings_path(&app);
     scanner::load_settings(&path)
@@ -485,9 +594,51 @@ fn open_in_explorer(path: String) -> Result<(), String> {
 
 #[tauri::command]
 fn open_in_vscode(path: String) -> Result<(), String> {
-    let _ = command("code", &[&path])
-        .spawn()
-        .map_err(|e| format!("Failed to open VS Code: {}", e))?;
+    #[cfg(target_os = "windows")]
+    {
+        // VS Code's CLI is `bin\code.cmd` (no code.exe), which CreateProcess
+        // can't launch. Prefer the real Code.exe, fall back to the `code` command.
+        let exe = windows_vscode_exe().unwrap_or_else(|| "code".to_string());
+        let _ = command(&exe, &[&path])
+            .spawn()
+            .map_err(|e| format!("Failed to open VS Code: {}", e))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = command("code", &[&path])
+            .spawn()
+            .map_err(|e| format!("Failed to open VS Code: {}", e))?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_vscode_exe() -> Option<String> {
+    let local = std::env::var_os("LOCALAPPDATA")?.to_string_lossy().into_owned();
+    let prog = std::env::var_os("ProgramFiles")?.to_string_lossy().into_owned();
+    let candidates = [
+        format!("{local}\\Programs\\Microsoft VS Code\\Code.exe"),
+        format!("{local}\\Programs\\Microsoft VS Code Insiders\\Code - Insiders.exe"),
+        format!("{prog}\\Microsoft VS Code\\Code.exe"),
+        format!("{prog}\\Microsoft VS Code Insiders\\Code - Insiders.exe"),
+    ];
+    candidates.into_iter().find(|p| std::path::Path::new(p).exists())
+}
+
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        Command::new("cmd")
+            .args(["/c", "start", "", &url])
+            .spawn()
+            .map_err(|e| format!("Failed to open url: {}", e))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = command("xdg-open", &[&url]).spawn();
+    }
     Ok(())
 }
 
@@ -666,6 +817,7 @@ pub fn run() {
             scanner::set_logs_dir(logs_dir);
             scanner::load_settings(&get_settings_path(&handle));
             scanner::load_runtime(&get_runtime_path(&handle));
+            scanner::load_history(&get_history_path(&handle));
             let settings = scanner::load_settings(&get_settings_path(&handle));
             for name in &settings.auto_start {
                 let _ = start_project_internal(handle.clone(), name);
@@ -684,8 +836,10 @@ pub fn run() {
             check_health,
             get_settings,
             save_settings,
+            list_subdirectories,
             open_in_explorer,
             open_in_vscode,
+            open_url,
             get_project_logs,
             get_all_logs,
             get_logs_dir,

@@ -10,11 +10,14 @@ pub struct Project {
     pub path: String,
     pub group: String,
     pub dev_script: String,
+    pub available_scripts: Vec<String>,
     pub port: Option<u16>,
     pub framework: String,
     pub status: String,
     pub pid: Option<u32>,
     pub uptime_seconds: Option<f64>,
+    pub runtime: String,
+    pub last_run: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +48,7 @@ lazy_static::lazy_static! {
     pub static ref PROJECT_LOGS: Mutex<HashMap<String, VecDeque<LogEntry>>> = Mutex::new(HashMap::new());
     pub static ref RUNNING_RECORDS: Mutex<HashMap<String, RunningRecord>> = Mutex::new(HashMap::new());
     pub static ref LOGS_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+    pub static ref RUN_HISTORY: Mutex<HashMap<String, f64>> = Mutex::new(HashMap::new());
 }
 
 const MAX_LOG_BUFFER: usize = 500;
@@ -130,6 +134,40 @@ pub fn now_ts() -> f64 {
         .as_secs_f64()
 }
 
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                for c2 in chars.by_ref() {
+                    if c2 >= '\u{40}' && c2 <= '\u{7e}' {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                for c2 in chars.by_ref() {
+                    if c2 == '\u{07}' || c2 == '\u{1b}' {
+                        break;
+                    }
+                }
+            }
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    out
+}
+
 pub fn append_log(project: &str, stream: &str, message: &str, ts: f64) {
     let entry = LogEntry {
         project: project.to_string(),
@@ -195,6 +233,31 @@ pub fn save_runtime(path: &PathBuf) -> Result<(), String> {
     }
     let records = running_records();
     let content = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
+    std::fs::write(path, &content).map_err(|e| e.to_string())
+}
+
+pub fn record_run(name: &str, ts: f64) {
+    RUN_HISTORY.lock().unwrap().insert(name.to_string(), ts);
+}
+
+pub fn run_history_map() -> HashMap<String, f64> {
+    RUN_HISTORY.lock().unwrap().clone()
+}
+
+pub fn load_history(path: &PathBuf) {
+    if let Ok(content) = std::fs::read_to_string(path) {
+        if let Ok(map) = serde_json::from_str::<HashMap<String, f64>>(&content) {
+            *RUN_HISTORY.lock().unwrap() = map;
+        }
+    }
+}
+
+pub fn save_history(path: &PathBuf) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let map = RUN_HISTORY.lock().unwrap().clone();
+    let content = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
     std::fs::write(path, &content).map_err(|e| e.to_string())
 }
 
@@ -330,22 +393,65 @@ pub fn detect_framework(pkg: &serde_json::Value) -> String {
         "Vite".to_string()
     } else if deps.iter().any(|k| k == "react-scripts") {
         "CRA".to_string()
-    } else {
+    } else if deps.iter().any(|k| k == "express") {
+        "Express".to_string()
+    } else if deps.iter().any(|k| k == "react") {
         "React".to_string()
+    } else {
+        "Node".to_string()
     }
 }
 
-fn detect_port(script: &str, name: &str) -> Option<u16> {
-    if let Some(cap) = script.split("--port").nth(1) {
-        if let Some(port_str) = cap.trim().split_whitespace().next() {
-            if let Ok(port) = port_str.parse::<u16>() {
-                return Some(port);
+fn port_from_cli(script: &str) -> Option<u16> {
+    for token in ["--port", "--server.port"] {
+        if let Some(cap) = script.split(token).nth(1) {
+            if let Some(port_str) = cap.trim().split_whitespace().next() {
+                if let Some(rest) = port_str.split("=").nth(1) {
+                    if let Ok(port) = rest.parse::<u16>() {
+                        return Some(port);
+                    }
+                }
+                if let Ok(port) = port_str.parse::<u16>() {
+                    return Some(port);
+                }
             }
         }
+    }
+    // PORT=5000 / set PORT=5000 (cross-platform)
+    let re = regex::Regex::new(r"(?i)\bport\s*=\s*(\d+)").ok()?;
+    if let Some(cap) = re.captures(script) {
+        return cap.get(1).and_then(|m| m.as_str().parse::<u16>().ok());
+    }
+    None
+}
+
+fn port_from_vite_config(dir: &std::path::Path) -> Option<u16> {
+    for file in ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"] {
+        let Ok(content) = std::fs::read_to_string(dir.join(file)) else {
+            continue;
+        };
+        let re = regex::Regex::new(r"server\s*:\s*\{[^}]*?\bport\s*:\s*(\d+)").ok()?;
+        if let Some(cap) = re.captures(&content) {
+            return cap.get(1).and_then(|m| m.as_str().parse::<u16>().ok());
+        }
+        let re = regex::Regex::new(r"defineConfig\([^)]*?\bport\s*:\s*(\d+)").ok()?;
+        if let Some(cap) = re.captures(&content) {
+            return cap.get(1).and_then(|m| m.as_str().parse::<u16>().ok());
+        }
+    }
+    None
+}
+
+fn detect_port(dir: &std::path::Path, script: &str, name: &str) -> Option<u16> {
+    if let Some(port) = port_from_cli(script) {
+        return Some(port);
     }
     let settings = SETTINGS.lock().unwrap();
     if let Some(port) = settings.port_mappings.get(name) {
         return Some(*port);
+    }
+    if let Some(port) = port_from_vite_config(dir) {
+        return Some(port);
     }
     let known_ports = [
         ("manhwa-client", 5173u16),
@@ -376,31 +482,137 @@ pub fn add_project(
                 .cloned()
                 .unwrap_or_default();
 
-            let script_name = ["dev", "start", "dev:client", "dev:server"]
+            let all_scripts: Vec<String> = scripts.keys().cloned().collect();
+            if all_scripts.is_empty() {
+                return;
+            }
+
+            let script_key = ["dev", "start", "dev:client", "dev:server"]
                 .iter()
                 .find(|k| scripts.contains_key(**k))
-                .map(|k| k.to_string());
+                .map(|k| k.to_string())
+                .unwrap_or_else(|| all_scripts[0].clone());
 
-            if let Some(ref script_key) = script_name {
-                let script_value = scripts
-                    .get(script_key)
-                    .and_then(|s| s.as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                let framework = detect_framework(&pkg);
-                let port = detect_port(&script_value, name);
-                projects.push(Project {
-                    name: name.to_string(),
-                    path: path.to_string_lossy().to_string(),
-                    group: group.to_string(),
-                    dev_script: script_key.clone(),
-                    port,
-                    framework,
-                    status: "stopped".to_string(),
-                    pid: None,
-                    uptime_seconds: None,
-                });
+            let script_value = scripts
+                .get(&script_key)
+                .and_then(|s| s.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let framework = detect_framework(&pkg);
+            let port = detect_port(path, &script_value, name);
+            projects.push(Project {
+                name: name.to_string(),
+                path: path.to_string_lossy().to_string(),
+                group: group.to_string(),
+                dev_script: script_key.clone(),
+                available_scripts: all_scripts,
+                port,
+                framework,
+                status: "stopped".to_string(),
+                pid: None,
+                uptime_seconds: None,
+                runtime: "node".to_string(),
+                last_run: None,
+            });
+        }
+    }
+}
+
+fn file_contains(dir: &std::path::Path, filename: &str, needles: &[&str]) -> bool {
+    let path = dir.join(filename);
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let lower = content.to_lowercase();
+    needles.iter().any(|n| lower.contains(n))
+}
+
+fn detect_python_project(dir: &std::path::Path, name: &str, group: &str) -> Option<Project> {
+    let is_fastapi = file_contains(dir, "pyproject.toml", &["fastapi", "uvicorn"])
+        || file_contains(dir, "requirements.txt", &["fastapi", "uvicorn"])
+        || std::fs::read_dir(dir).map_or(false, |entries| {
+            entries.flatten().any(|entry| {
+                let path = entry.path();
+                if !path.is_file() {
+                    return false;
+                }
+                let Some(fname) = path.file_name().map(|f| f.to_string_lossy().to_string()) else {
+                    return false;
+                };
+                if fname.starts_with('.') || fname == "__init__.py" {
+                    return false;
+                }
+                path.extension().map(|e| e == "py").unwrap_or(false)
+                    && file_contains(dir, &fname, &["fastapi"])
+            })
+        });
+    if !is_fastapi {
+        return None;
+    }
+
+    let mut entry_file: Option<String> = None;
+    for candidate in ["main.py", "app.py"] {
+        if dir.join(candidate).is_file() {
+            entry_file = Some(candidate.to_string());
+            break;
+        }
+    }
+    if entry_file.is_none() {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut py_files: Vec<String> = entries
+                .flatten()
+                .filter(|e| {
+                    e.path().is_file()
+                        && e.path().extension().map(|x| x == "py").unwrap_or(false)
+                        && file_contains(dir, &e.file_name().to_string_lossy(), &["fastapi"])
+                })
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect();
+            py_files.sort();
+            entry_file = py_files.first().cloned();
+        }
+    }
+    let entry = entry_file?;
+    let module = entry.trim_end_matches(".py");
+
+    let mut app_var = "app".to_string();
+    if let Ok(content) = std::fs::read_to_string(dir.join(&entry)) {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if let Some(idx) = trimmed.find("FastAPI(") {
+                let before = &trimmed[..idx];
+                if let Some(eq) = before.rfind('=') {
+                    let var = before[..eq].trim().trim_matches([' ', '\t']);
+                    if !var.is_empty() && var.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                        app_var = var.to_string();
+                        break;
+                    }
+                }
             }
         }
     }
+
+    let port = {
+        let settings = SETTINGS.lock().unwrap();
+        settings.port_mappings.get(name).copied().or(Some(8000u16))
+    };
+
+    Some(Project {
+        name: name.to_string(),
+        path: dir.to_string_lossy().to_string(),
+        group: group.to_string(),
+        dev_script: format!("{}:{}", module, app_var),
+        available_scripts: vec![format!("{}:{}", module, app_var)],
+        port,
+        framework: "FastAPI".to_string(),
+        status: "stopped".to_string(),
+        pid: None,
+        uptime_seconds: None,
+        runtime: "python".to_string(),
+        last_run: None,
+    })
+}
+
+pub fn detect_python(dir: &std::path::Path, name: &str, group: &str) -> Option<Project> {
+    detect_python_project(dir, name, group)
 }

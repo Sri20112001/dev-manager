@@ -1,59 +1,52 @@
-import { useState, useEffect, useCallback, createContext, useContext, ReactNode } from "react";
+import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import type { AppSettings } from "../types";
 
 type Theme = "dark" | "light";
 
-interface ThemeContextValue {
+interface ThemeState {
   theme: Theme;
-  toggleTheme: () => void;
+  initTheme: () => Promise<void>;
   setTheme: (theme: Theme) => void;
+  toggleTheme: () => void;
 }
-
-const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle("light", theme === "light");
   document.documentElement.classList.toggle("dark", theme === "dark");
 }
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("dark");
+export const useThemeStore = create<ThemeState>((set, get) => ({
+  theme: "dark",
 
-  useEffect(() => {
-    invoke<AppSettings>("get_settings")
-      .then((settings) => {
-        const t = settings.theme === "light" ? "light" : "dark";
-        setThemeState(t);
-        applyTheme(t);
-      })
-      .catch(() => applyTheme("dark"));
-  }, []);
+  initTheme: async () => {
+    try {
+      const settings = await invoke<AppSettings>("get_settings");
+      const theme = settings.theme === "light" ? "light" : "dark";
+      applyTheme(theme);
+      set({ theme });
+    } catch {
+      applyTheme("dark");
+    }
+  },
 
-  const setTheme = useCallback((theme: Theme) => {
-    setThemeState(theme);
+  setTheme: (theme: Theme) => {
     applyTheme(theme);
+    set({ theme });
     invoke("get_settings")
       .then((settings) => {
         const next = settings as AppSettings;
         return invoke("save_settings", { settings: { ...next, theme } });
       })
       .catch(() => {});
-  }, []);
+  },
 
-  const toggleTheme = useCallback(() => {
-    setTheme(theme === "dark" ? "light" : "dark");
-  }, [theme, setTheme]);
-
-  return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
-      {children}
-    </ThemeContext.Provider>
-  );
-}
+  toggleTheme: () => {
+    const next = get().theme === "dark" ? "light" : "dark";
+    get().setTheme(next);
+  },
+}));
 
 export function useTheme() {
-  const ctx = useContext(ThemeContext);
-  if (!ctx) throw new Error("useTheme must be used within ThemeProvider");
-  return ctx;
+  return useThemeStore();
 }

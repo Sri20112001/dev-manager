@@ -6,7 +6,9 @@ import type { LogEntry } from "../types";
 export default function Logs() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [filter, setFilter] = useState<string>("all");
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const [follow, setFollow] = useState(true);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
 
   useEffect(() => {
     invoke<LogEntry[]>("get_all_logs").then(setLogs).catch(console.error);
@@ -18,18 +20,27 @@ export default function Logs() {
     };
   }, []);
 
+  const onScroll = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    pinned.current = nearBottom;
+  };
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [logs]);
+    if (follow && pinned.current) {
+      scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight, behavior: "smooth" });
+    }
+  }, [logs, follow]);
 
   const filtered = filter === "all" ? logs : logs.filter((l) => l.project === filter);
   const projects = [...new Set(logs.map((l) => l.project))];
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between mb-md">
+      <div className="flex flex-wrap items-center justify-between gap-sm mb-md">
         <h2 className="font-headline-md text-headline-md text-on-surface">Live Logs</h2>
-        <div className="flex items-center gap-sm">
+        <div className="flex flex-wrap items-center gap-sm">
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -40,6 +51,16 @@ export default function Logs() {
               <option key={p} value={p}>{p}</option>
             ))}
           </select>
+          <button
+            onClick={() => setFollow((f) => !f)}
+            className={`font-label-caps text-label-caps px-md py-sm rounded-lg transition-all ${
+              follow
+                ? "bg-tertiary-container/20 text-tertiary"
+                : "bg-surface-variant text-on-surface hover:bg-outline-variant"
+            }`}
+          >
+            {follow ? "Following" : "Paused"}
+          </button>
           <button
             onClick={() => invoke("open_logs_folder").catch(console.error)}
             className="bg-surface-variant text-on-surface font-label-caps text-label-caps px-md py-sm rounded-lg hover:bg-outline-variant transition-all"
@@ -55,17 +76,27 @@ export default function Logs() {
         </div>
       </div>
       <div className="flex-1 bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden flex flex-col">
-        <div className="flex-1 p-md font-code-sm text-code-sm overflow-y-auto no-scrollbar" style={{ minHeight: "400px" }}>
+        <div
+          ref={scrollerRef}
+          onScroll={onScroll}
+          className="flex-1 p-md font-code-sm text-code-sm overflow-y-auto no-scrollbar"
+          style={{ minHeight: "400px" }}
+        >
           {filtered.length === 0 ? (
             <p className="text-zinc-500">[Dev Manager] Waiting for process output...</p>
           ) : (
             filtered.map((log, i) => (
               <div key={i} className={`py-[1px] ${log.stream === "stderr" ? "text-error" : "text-on-surface-variant"}`}>
-                <span className="text-zinc-500">[{log.project}]</span> {log.message}
+                {log.message.trim() !== "" ? (
+                  <>
+                    <span className="text-zinc-500">[{log.project}]</span> {log.message}
+                  </>
+                ) : (
+                  " "
+                )}
               </div>
             ))
           )}
-          <div ref={bottomRef} />
         </div>
         <div className="px-md py-sm bg-surface-container border-t border-outline-variant text-on-surface-variant font-code-sm text-[11px]">
           {filtered.length} lines {filter !== "all" && `(filtered: ${filter})`}
