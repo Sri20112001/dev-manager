@@ -4,6 +4,8 @@ interface TextFieldProps {
   placeholder?: string;
   onEnter?: () => void;
   type?: string;
+  min?: number;
+  max?: number;
   className?: string;
 }
 
@@ -13,11 +15,15 @@ export default function TextField({
   placeholder,
   onEnter,
   type = "text",
+  min,
+  max,
   className = "",
 }: TextFieldProps) {
   return (
     <input
       type={type}
+      min={min}
+      max={max}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => e.key === "Enter" && onEnter?.()}

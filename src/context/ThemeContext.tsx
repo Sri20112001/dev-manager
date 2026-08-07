@@ -3,11 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AppSettings } from "../types";
 
 type Theme = "dark" | "light";
+type Accent = "teal" | "sky" | "blue" | "violet" | "rose" | "slate";
+
+const ACCENTS: Accent[] = ["teal", "sky", "blue", "violet", "rose", "slate"];
 
 interface ThemeState {
   theme: Theme;
+  accent: Accent;
   initTheme: () => Promise<void>;
   setTheme: (theme: Theme) => void;
+  setAccent: (accent: Accent) => void;
   toggleTheme: () => void;
 }
 
@@ -16,29 +21,40 @@ function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle("dark", theme === "dark");
 }
 
+function applyAccent(accent: Accent) {
+  document.documentElement.setAttribute("data-accent", accent);
+}
+
 export const useThemeStore = create<ThemeState>((set, get) => ({
   theme: "dark",
+  accent: "teal",
 
   initTheme: async () => {
     try {
       const settings = await invoke<AppSettings>("get_settings");
-      const theme = settings.theme === "light" ? "light" : "dark";
+      const theme: Theme = settings.theme === "light" ? "light" : "dark";
+      const accent: Accent = ACCENTS.includes(settings.accent as Accent)
+        ? (settings.accent as Accent)
+        : "teal";
       applyTheme(theme);
-      set({ theme });
+      applyAccent(accent);
+      set({ theme, accent });
     } catch {
       applyTheme("dark");
+      applyAccent("teal");
     }
   },
 
   setTheme: (theme: Theme) => {
     applyTheme(theme);
     set({ theme });
-    invoke("get_settings")
-      .then((settings) => {
-        const next = settings as AppSettings;
-        return invoke("save_settings", { settings: { ...next, theme } });
-      })
-      .catch(() => {});
+    persist({ theme, accent: get().accent });
+  },
+
+  setAccent: (accent: Accent) => {
+    applyAccent(accent);
+    set({ accent });
+    persist({ theme: get().theme, accent });
   },
 
   toggleTheme: () => {
@@ -46,6 +62,15 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     get().setTheme(next);
   },
 }));
+
+function persist({ theme, accent }: { theme: Theme; accent: Accent }) {
+  invoke("get_settings")
+    .then((settings) => {
+      const next = settings as AppSettings;
+      return invoke("save_settings", { settings: { ...next, theme, accent } });
+    })
+    .catch(() => {});
+}
 
 export function useTheme() {
   return useThemeStore();

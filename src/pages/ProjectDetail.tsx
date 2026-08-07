@@ -9,6 +9,8 @@ import ProjectDetailHeader from "../components/project-detail/ProjectDetailHeade
 import DeploymentInfo from "../components/project-detail/DeploymentInfo";
 import OverridesEditor from "../components/project-detail/OverridesEditor";
 import LogConsole from "../components/project-detail/LogConsole";
+import ResourceChart from "../components/project-detail/ResourceChart";
+import { useProcessMetrics } from "../hooks/useProcessMetrics";
 import { formatCpu, formatMemory } from "../utils/format";
 import { Loader2 } from "../components/ui/icons";
 
@@ -105,6 +107,8 @@ export default function ProjectDetail() {
       unlisteners.forEach((unlisten) => unlisten());
     };
   }, [name]);
+
+  const metrics = useProcessMetrics(name);
 
   if (!project) {
     return (
@@ -230,8 +234,18 @@ export default function ProjectDetail() {
     ? `${formatCpu(processStat.cpu)} · ${formatMemory(processStat.memory)}`
     : null;
 
+  const gpu = resourceStats?.gpu;
+  const gpuProcess = gpu?.available
+    ? gpu.processes.find(
+        (p) => p.pid === project.pid || (project.runtime === "python" && p.name.toLowerCase().includes("python"))
+      )
+    : undefined;
+  const gpuBytes = isRunning && gpuProcess ? gpuProcess.used_memory_bytes : null;
+  const gpuUtil = isRunning && gpuProcess ? gpuProcess.utilization : null;
+  const gpuLabel = gpuBytes != null ? formatMemory(gpuBytes) : null;
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 h-full min-h-0">
       <ProjectDetailHeader
         project={project}
         isRunning={isRunning}
@@ -246,12 +260,16 @@ export default function ProjectDetail() {
         onLaunch={launchLocal}
       />
 
-      <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+      <div className="flex flex-col gap-4 flex-1 min-h-0">
+        <ResourceChart series={metrics} />
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
           <DeploymentInfo
             project={project}
             isRunning={isRunning}
             cpu={cpuLabel}
+            gpu={gpuLabel}
+            gpuUtil={gpuUtil}
             onOpenExplorer={openExplorer}
             onOpenVSCode={openVSCode}
           />

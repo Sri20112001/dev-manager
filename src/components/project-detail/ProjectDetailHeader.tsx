@@ -60,7 +60,7 @@ export default function ProjectDetailHeader({
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <div
+            {/* <div
               className={`w-12 h-12 rounded-xl flex items-center justify-center border transition-colors duration-300 ${
                 isRunning
                   ? "bg-primary-container/30 border-primary/40 text-primary"
@@ -68,7 +68,7 @@ export default function ProjectDetailHeader({
               }`}
             >
               <ProjectIcon className="w-7 h-7" />
-            </div>
+            </div> */}
             <div>
               <h1 className="font-headline-md text-headline-md font-bold text-on-surface tracking-tight">
                 {project.name}

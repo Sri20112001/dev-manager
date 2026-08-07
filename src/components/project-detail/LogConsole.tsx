@@ -54,7 +54,7 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
   };
 
   return (
-    <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden shadow-lg flex flex-col">
+    <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden shadow-lg flex flex-col flex-1 min-h-0">
       <div className="flex justify-between items-center px-4 py-3 bg-zinc-900/80 border-b border-zinc-800 backdrop-blur-sm">
         <div className="flex items-center gap-2">
           <Terminal className="text-zinc-400 w-[18px] h-[18px]" />
@@ -94,7 +94,7 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
         </div>
       </div>
 
-      <div className="p-4 font-mono text-xs bg-zinc-950 min-h-[320px] max-h-[480px] overflow-y-auto no-scrollbar selection:bg-zinc-700 select-text leading-relaxed">
+      <div className="p-4 font-mono text-xs bg-zinc-950 flex-1 min-h-0 overflow-y-auto no-scrollbar selection:bg-zinc-700 select-text leading-relaxed">
         {logs.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center text-zinc-600 gap-1 font-sans">
             {isRunning ? <Hourglass className="w-5 h-5 animate-spin" /> : <Power className="w-5 h-5" />}

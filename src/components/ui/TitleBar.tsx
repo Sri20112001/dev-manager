@@ -26,7 +26,7 @@ export default function TitleBar() {
       >
         <AppLogo/>
         <span className="text-xs font-semibold text-on-surface tracking-wide">
-          Dev Server Manager
+          DevDock
         </span>
       </div>
 

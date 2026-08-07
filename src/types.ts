@@ -1,3 +1,12 @@
+export interface Component {
+  name: string;
+  path: string;
+  kind: string;
+  target: string;
+  build_script?: string;
+  port?: number | null;
+}
+
 export interface Project {
   name: string;
   path: string;
@@ -11,6 +20,7 @@ export interface Project {
   uptime_seconds: number | null;
   runtime: string;
   last_run: number | null;
+  components: Component[];
 }
 
 export type HealthStatus = "stopped" | "starting" | "ready";
@@ -34,6 +44,7 @@ export interface AppSettings {
   auto_start: string[];
   overrides: Record<string, ProjectOverride>;
   theme: string;
+  accent?: string;
   exclude_directories: string[];
 }
 
@@ -43,9 +54,26 @@ export interface ProcessStat {
   memory: number;
 }
 
+export interface GpuProcessStat {
+  pid: number;
+  name: string;
+  used_memory_bytes: number;
+  utilization: number;
+}
+
+export interface GpuStats {
+  available: boolean;
+  vendor: string;
+  utilization: number;
+  memory_used_bytes: number;
+  memory_total_bytes: number;
+  processes: GpuProcessStat[];
+}
+
 export interface ResourceStats {
   system_cpu: number;
   total_memory: number;
   used_memory: number;
   processes: Record<string, ProcessStat>;
+  gpu?: GpuStats;
 }

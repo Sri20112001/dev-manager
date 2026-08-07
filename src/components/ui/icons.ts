@@ -1,5 +1,5 @@
 /**
- * Icon barrel for Dev Server Manager.
+ * Icon barrel for DevDock.
  * All lucide icons used across the app are centralized here so components can
  * import from a single location and the set is easy to audit/extend.
  */
@@ -22,6 +22,7 @@ export {
   Code,
   Code2,
   Copy,
+  Cpu,
   Database,
   Download,
   ExternalLink,

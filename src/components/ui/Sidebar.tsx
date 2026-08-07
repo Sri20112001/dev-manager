@@ -115,7 +115,7 @@ export default function Sidebar({
               </div>
               <div className="leading-tight">
                 <p className="font-headline-md text-headline-md text-primary leading-none">
-                  Dev Server Manager
+                  DevDock
                 </p>
                 <p className="text-[11px] text-on-surface-variant font-label-caps">
                   {runningCount} running

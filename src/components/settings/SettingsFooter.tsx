@@ -10,7 +10,7 @@ export default function SettingsFooter({ saving, message, onSave }: SettingsFoot
   return (
     <div className="fixed bottom-0 left-0 right-0 p-md bg-surface/90 backdrop-blur-md border-t border-outline-variant/30 flex items-center justify-end z-20">
       <div className="w-full flex items-center justify-between gap-md px-xs">
-        <div>
+        <div className="pl-16">
           {message && (
             <span
               className={`font-body-sm flex items-center gap-xs ${

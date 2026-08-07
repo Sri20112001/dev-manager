@@ -4,6 +4,7 @@ interface InfoTileProps {
   icon: LucideIcon;
   label: string;
   value: string;
+  sub?: string;
   isCode?: boolean;
   clickable?: boolean;
   onClick?: () => void;
@@ -14,6 +15,7 @@ export default function InfoTile({
   icon: Icon,
   label,
   value,
+  sub,
   isCode = false,
   clickable = false,
   onClick,
@@ -23,7 +25,7 @@ export default function InfoTile({
     <button
       onClick={onClick}
       disabled={!clickable}
-      title={value}
+      title={sub ? `${value} ${sub}` : value}
       className={`flex flex-col gap-1.5 bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-3 text-left transition-all ${
         clickable ? "hover:border-primary/40 hover:bg-primary-container/5 cursor-pointer group" : "cursor-default"
       }`}
@@ -39,6 +41,7 @@ export default function InfoTile({
       >
         {value}
       </span>
+      {sub && <span className="block max-w-full truncate font-mono text-[10px] text-on-surface-variant/80">{sub}</span>}
     </button>
   );
 }

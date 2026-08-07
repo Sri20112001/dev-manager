@@ -7,6 +7,7 @@ import SystemResourcesPanel from "../components/home/SystemResourcesPanel";
 import FrameworkBreakdown from "../components/home/FrameworkBreakdown";
 import RunningProjectsList from "../components/home/RunningProjectsList";
 import RecentlyRunList from "../components/home/RecentlyRunList";
+import { formatMemory } from "../utils/format";
 import { Folder, PlayCircle, StopCircle, AppWindow } from "../components/ui/icons";
 
 export default function Home() {
@@ -26,6 +27,14 @@ export default function Home() {
   const memPercent = totalMem > 0 ? Math.round((usedMem / totalMem) * 100) : 0;
   const totalMemGb = (totalMem / 1024 / 1024 / 1024).toFixed(1);
   const usedMemGb = (usedMem / 1024 / 1024 / 1024).toFixed(1);
+
+  const gpu = resourceStats?.gpu;
+  const gpuPercent = gpu?.available ? gpu.utilization : null;
+  const gpuMem =
+    gpu?.available && gpu.memory_total_bytes > 0
+      ? `${formatMemory(gpu.memory_used_bytes)} / ${formatMemory(gpu.memory_total_bytes)}`
+      : null;
+  const gpuVendor = gpu?.available ? gpu.vendor : null;
 
   const frameworks = useMemo(() => {
     const counts = new Map<string, number>();
@@ -81,6 +90,9 @@ export default function Home() {
           memPercent={memPercent}
           usedMemGb={usedMemGb}
           totalMemGb={totalMemGb}
+          gpuPercent={gpuPercent}
+          gpuMem={gpuMem}
+          gpuVendor={gpuVendor}
         />
         <FrameworkBreakdown loading={loading} frameworks={frameworks} maxCount={maxFrameworkCount} />
       </div>

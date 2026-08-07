@@ -89,6 +89,8 @@ const FRAMEWORK_ICONS: Record<string, string> = {
   go: golangIcon,
   golang: golangIcon,
   rust: rustIcon,
+  "rust wasm": rustIcon,
+  "rust wasm (trunk)": rustIcon,
   c: cIcon,
   "c++": cppIcon,
   "c#": csharpIcon,

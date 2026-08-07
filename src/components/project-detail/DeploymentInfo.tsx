@@ -9,14 +9,16 @@ import {
   Link,
   PlayCircle,
   Timer,
-  Gauge,
   Database,
+  Cpu,
 } from "../ui/icons";
 
 interface DeploymentInfoProps {
   project: Project;
   isRunning: boolean;
   cpu: string | null;
+  gpu: string | null;
+  gpuUtil: number | null;
   onOpenExplorer: () => void;
   onOpenVSCode: () => void;
 }
@@ -25,6 +27,8 @@ export default function DeploymentInfo({
   project,
   isRunning,
   cpu,
+  gpu,
+  gpuUtil,
   onOpenExplorer,
   onOpenVSCode,
 }: DeploymentInfoProps) {
@@ -34,42 +38,74 @@ export default function DeploymentInfo({
   const portDisplay = project.port ? `:${project.port}` : "Auto Assign";
 
   return (
-    <section 
+    <section
       aria-label="Deployment Information"
-      className="bg-surface-container-low border-outline-variant flex flex-col gap-4 rounded-2xl border p-5 shadow-sm"
+      className="relative overflow-hidden rounded-2xl border border-outline-variant/40 bg-surface-container-low/80 p-6 backdrop-blur-md shadow-sm transition-all duration-300 hover:border-outline-variant/70 flex flex-col"
     >
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div 
+      {/* Decorative ambient background accent */}
+      <div className="pointer-events-none absolute -right-16 -top-16 h-32 w-32 rounded-full bg-primary/10 blur-3xl" />
+
+      {/* Header Bar */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div
             aria-hidden="true"
-            className="bg-primary-container/20 text-primary flex h-10 w-10 items-center justify-center rounded-xl"
+            className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-inner border border-primary/20"
           >
-            <Rocket className="h-[22px] w-[22px]" />
+            <Rocket className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="font-label-caps text-label-caps text-on-surface font-bold tracking-wider">
-              Deployment Info
-            </h3>
-            <p className="font-body-sm text-on-surface-variant text-[11px]">
-              Runtime metadata for this project
+            <div className="flex items-center gap-2.5">
+              <h3 className="font-label-caps text-sm font-bold tracking-wider text-on-surface">
+                Deployment Info
+              </h3>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
+                  isRunning
+                    ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                    : "bg-surface-variant text-on-surface-variant/80 border border-outline-variant/30"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isRunning
+                      ? "bg-emerald-500 animate-pulse"
+                      : "bg-on-surface-variant/50"
+                  }`}
+                />
+                {isRunning ? "Online" : "Offline"}
+              </span>
+            </div>
+            <p className="font-body-sm text-xs text-on-surface-variant/80">
+              Runtime metrics and system configurations
             </p>
           </div>
         </div>
 
-        {/* <div className="flex items-center gap-2">
-          <Button variant="outline" icon={FolderOpen} onClick={onOpenExplorer}>
-            Explorer
-          </Button>
-        </div> */}
-
-        <Button variant="outline" icon={Braces} onClick={onOpenVSCode}>
+        {/* Header Action */}
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            icon={Braces}
+            onClick={onOpenVSCode}
+            className="hover:border-primary/40 hover:bg-primary/5 transition-colors"
+          >
             VS Code
           </Button>
+        </div>
       </div>
 
-      {/* Info Tiles Grid */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {/* Main Metadata Grid */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 ">
+        {isRunning && (
+          <InfoTile
+            icon={Timer}
+            label="Uptime"
+            value={uptimeDisplay}
+            highlight={isRunning}
+          />
+        )}
+
         <InfoTile
           icon={Folder}
           label="Directory"
@@ -91,30 +127,12 @@ export default function DeploymentInfo({
           value={project.dev_script}
           isCode
         />
-
-        {isRunning ? (
-          <InfoTile
-            icon={Timer}
-            label="Uptime"
-            value={uptimeDisplay}
-            highlight
-          />
-        ) : (
+        {!isRunning && (
           <InfoTile
             icon={Database}
             label="Process PID"
             value={processPid}
             isCode
-          />
-        )}
-
-        {isRunning && cpu && (
-          <InfoTile
-            icon={Gauge}
-            label="CPU"
-            value={cpu}
-            isCode
-            highlight
           />
         )}
       </div>

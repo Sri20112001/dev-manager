@@ -102,6 +102,263 @@ html.light {
   --outline-variant: 188 200 205;
 }
 
+/* ---------- Accent schemes (dark) ---------- */
+html[data-accent="indigo"]:not(.light) {
+  --primary: 165 180 252;
+  --on-primary: 27 44 122;
+  --primary-container: 67 80 175;
+  --on-primary-container: 228 230 255;
+  --primary-fixed: 224 227 255;
+  --primary-fixed-dim: 128 143 207;
+  --on-primary-fixed: 27 44 122;
+  --on-primary-fixed-variant: 48 59 118;
+  --secondary: 195 199 235;
+  --on-secondary: 45 49 74;
+  --secondary-container: 68 71 98;
+  --on-secondary-container: 223 224 255;
+  --surface-tint: 165 180 252;
+}
+
+html[data-accent="emerald"]:not(.light) {
+  --primary: 100 226 174;
+  --on-primary: 0 61 39;
+  --primary-container: 16 122 82;
+  --on-primary-container: 205 254 229;
+  --surface-tint: 100 226 174;
+}
+
+html[data-accent="violet"]:not(.light) {
+  --primary: 214 188 255;
+  --on-primary: 59 20 100;
+  --primary-container: 103 50 206;
+  --on-primary-container: 243 228 255;
+  --surface-tint: 214 188 255;
+}
+
+html[data-accent="rose"]:not(.light) {
+  --primary: 255 177 194;
+  --on-primary: 93 18 40;
+  --primary-container: 217 55 87;
+  --on-primary-container: 255 219 226;
+  --surface-tint: 255 177 194;
+}
+
+html[data-accent="amber"]:not(.light) {
+  --primary: 255 199 135;
+  --on-primary: 79 49 0;
+  --primary-container: 194 110 0;
+  --on-primary-container: 255 231 194;
+  --surface-tint: 255 199 135;
+}
+
+html[data-accent="cyan"]:not(.light) {
+  --primary: 103 232 249;
+  --on-primary: 0 54 61;
+  --primary-container: 8 145 178;
+  --on-primary-container: 207 250 254;
+  --surface-tint: 103 232 249;
+}
+
+html[data-accent="teal"]:not(.light) {
+  --primary: 93 228 199;
+  --on-primary: 0 55 45;
+  --primary-container: 13 148 136;
+  --on-primary-container: 204 251 241;
+  --surface-tint: 93 228 199;
+}
+
+html[data-accent="sky"]:not(.light) {
+  --primary: 125 211 252;
+  --on-primary: 0 52 77;
+  --primary-container: 2 132 199;
+  --on-primary-container: 224 242 254;
+  --surface-tint: 125 211 252;
+}
+
+html[data-accent="blue"]:not(.light) {
+  --primary: 147 197 253;
+  --on-primary: 30 58 138;
+  --primary-container: 37 99 235;
+  --on-primary-container: 219 234 254;
+  --surface-tint: 147 197 253;
+}
+
+html[data-accent="purple"]:not(.light) {
+  --primary: 216 180 254;
+  --on-primary: 88 28 135;
+  --primary-container: 147 51 234;
+  --on-primary-container: 243 232 255;
+  --surface-tint: 216 180 254;
+}
+
+html[data-accent="fuchsia"]:not(.light) {
+  --primary: 240 171 252;
+  --on-primary: 112 26 117;
+  --primary-container: 192 38 211;
+  --on-primary-container: 250 232 255;
+  --surface-tint: 240 171 252;
+}
+
+html[data-accent="pink"]:not(.light) {
+  --primary: 249 168 212;
+  --on-primary: 131 24 67;
+  --primary-container: 219 39 119;
+  --on-primary-container: 252 231 243;
+  --surface-tint: 249 168 212;
+}
+
+html[data-accent="orange"]:not(.light) {
+  --primary: 253 186 116;
+  --on-primary: 124 45 18;
+  --primary-container: 2ea 88 12;
+  --on-primary-container: 255 237 213;
+  --surface-tint: 253 186 116;
+}
+
+html[data-accent="yellow"]:not(.light) {
+  --primary: 253 224 71;
+  --on-primary: 113 63 18;
+  --primary-container: 202 138 4;
+  --on-primary-container: 254 249 195;
+  --surface-tint: 253 224 71;
+}
+
+html[data-accent="slate"]:not(.light) {
+  --primary: 203 213 225;
+  --on-primary: 15 23 42;
+  --primary-container: 71 85 105;
+  --on-primary-container: 241 245 249;
+  --surface-tint: 203 213 225;
+}
+
+/* ---------- Accent schemes (light) ---------- */
+html[data-accent="indigo"].light {
+  --primary: 59 73 134;
+  --on-primary: 255 255 255;
+  --primary-container: 222 225 255;
+  --on-primary-container: 39 53 122;
+  --primary-fixed: 222 225 255;
+  --primary-fixed-dim: 171 178 255;
+  --secondary: 96 100 126;
+  --on-secondary: 255 255 255;
+  --secondary-container: 228 230 255;
+  --on-secondary-container: 77 81 112;
+  --surface-tint: 78 93 146;
+}
+
+html[data-accent="emerald"].light {
+  --primary: 0 109 77;
+  --on-primary: 255 255 255;
+  --primary-container: 133 245 202;
+  --on-primary-container: 0 34 21;
+  --surface-tint: 0 109 77;
+}
+
+html[data-accent="violet"].light {
+  --primary: 94 42 157;
+  --on-primary: 255 255 255;
+  --primary-container: 242 218 255;
+  --on-primary-container: 70 0 128;
+  --surface-tint: 94 42 157;
+}
+
+html[data-accent="rose"].light {
+  --primary: 174 46 74;
+  --on-primary: 255 255 255;
+  --primary-container: 255 218 222;
+  --on-primary-container: 91 0 23;
+  --surface-tint: 174 46 74;
+}
+
+html[data-accent="amber"].light {
+  --primary: 143 94 0;
+  --on-primary: 255 255 255;
+  --primary-container: 255 221 169;
+  --on-primary-container: 92 55 0;
+  --surface-tint: 143 94 0;
+}
+
+html[data-accent="cyan"].light {
+  --primary: 14 116 144;
+  --on-primary: 255 255 255;
+  --primary-container: 207 250 254;
+  --on-primary-container: 22 78 99;
+  --surface-tint: 14 116 144;
+}
+
+html[data-accent="teal"].light {
+  --primary: 15 118 110;
+  --on-primary: 255 255 255;
+  --primary-container: 204 251 241;
+  --on-primary-container: 19 78 74;
+  --surface-tint: 15 118 110;
+}
+
+html[data-accent="sky"].light {
+  --primary: 3 105 161;
+  --on-primary: 255 255 255;
+  --primary-container: 224 242 254;
+  --on-primary-container: 12 74 110;
+  --surface-tint: 3 105 161;
+}
+
+html[data-accent="blue"].light {
+  --primary: 29 78 216;
+  --on-primary: 255 255 255;
+  --primary-container: 219 234 254;
+  --on-primary-container: 30 58 138;
+  --surface-tint: 29 78 216;
+}
+
+html[data-accent="purple"].light {
+  --primary: 126 34 206;
+  --on-primary: 255 255 255;
+  --primary-container: 243 232 255;
+  --on-primary-container: 88 28 135;
+  --surface-tint: 126 34 206;
+}
+
+html[data-accent="fuchsia"].light {
+  --primary: 162 28 175;
+  --on-primary: 255 255 255;
+  --primary-container: 250 232 255;
+  --on-primary-container: 112 26 117;
+  --surface-tint: 162 28 175;
+}
+
+html[data-accent="pink"].light {
+  --primary: 190 24 93;
+  --on-primary: 255 255 255;
+  --primary-container: 252 231 243;
+  --on-primary-container: 131 24 67;
+  --surface-tint: 190 24 93;
+}
+
+html[data-accent="orange"].light {
+  --primary: 194 65 12;
+  --on-primary: 255 255 255;
+  --primary-container: 255 237 213;
+  --on-primary-container: 124 45 18;
+  --surface-tint: 194 65 12;
+}
+
+html[data-accent="yellow"].light {
+  --primary: 161 98 7;
+  --on-primary: 255 255 255;
+  --primary-container: 254 249 195;
+  --on-primary-container: 113 63 18;
+  --surface-tint: 161 98 7;
+}
+
+html[data-accent="slate"].light {
+  --primary: 51 65 85;
+  --on-primary: 255 255 255;
+  --primary-container: 241 245 249;
+  --on-primary-container: 15 23 42;
+  --surface-tint: 51 65 85;
+}
+
+/* ---------- Utilities ---------- */
 .shimmer-border {
   position: relative;
   overflow: hidden;
@@ -114,7 +371,7 @@ html.light {
   left: -100%;
   width: 200%;
   height: 2px;
-  background: linear-gradient(90deg, transparent, #4cd7f6, transparent);
+  background: linear-gradient(90deg, transparent, rgb(var(--primary)), transparent);
   animation: shimmer 3s infinite linear;
 }
 
@@ -133,7 +390,7 @@ html.light {
 }
 
 :root {
-  --meter-color: 76, 215, 246; /* RGB channels */
+  --meter-color: var(--primary);
 }
 
 .meter-fill {

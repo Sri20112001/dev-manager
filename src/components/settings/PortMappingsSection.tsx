@@ -28,7 +28,7 @@ export default function PortMappingsSection({ settings, setSettings }: PortMappi
   const addMapping = () => {
     if (!newKey || !newPort) return;
     const port = parseInt(newPort, 10);
-    if (isNaN(port)) return;
+    if (isNaN(port) || port < 1 || port > 65535) return;
     setSettings((s) => ({ ...s, port_mappings: { ...s.port_mappings, [newKey]: port } }));
     setNewKey("");
     setNewPort("");
@@ -76,7 +76,7 @@ export default function PortMappingsSection({ settings, setSettings }: PortMappi
             </option>
           ))}
         </select>
-        <TextField value={newPort} onChange={setNewPort} onEnter={addMapping} placeholder="Port" type="number" className="w-full sm:w-28" />
+        <TextField value={newPort} onChange={setNewPort} onEnter={addMapping} placeholder="Port" type="number" min={1} max={65535} className="w-full sm:w-28" />
         <SettingsButton onClick={addMapping} disabled={!newKey || !newPort}>Add Mapping</SettingsButton>
       </div>
     </SettingsSection>

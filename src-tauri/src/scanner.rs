@@ -5,6 +5,16 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Serialize)]
+pub struct Component {
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    pub target: String,
+    pub build_script: Option<String>,
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Project {
     pub name: String,
     pub path: String,
@@ -18,6 +28,7 @@ pub struct Project {
     pub uptime_seconds: Option<f64>,
     pub runtime: String,
     pub last_run: Option<f64>,
+    pub components: Vec<Component>,
 }
 
 #[derive(Debug, Clone)]
@@ -287,6 +298,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub theme: String,
     #[serde(default)]
+    pub accent: String,
+    #[serde(default)]
     pub exclude_directories: Vec<String>,
 }
 
@@ -298,6 +311,7 @@ impl Default for AppSettings {
             auto_start: Vec::new(),
             overrides: HashMap::new(),
             theme: "dark".to_string(),
+            accent: "cyan".to_string(),
             exclude_directories: Vec::new(),
         }
     }
@@ -500,6 +514,7 @@ pub fn add_project(
                 .to_string();
             let framework = detect_framework(&pkg);
             let port = detect_port(path, &script_value, name);
+            let components = detect_go_wasm_components(path, &all_scripts);
             projects.push(Project {
                 name: name.to_string(),
                 path: path.to_string_lossy().to_string(),
@@ -513,9 +528,72 @@ pub fn add_project(
                 uptime_seconds: None,
                 runtime: "node".to_string(),
                 last_run: None,
+                components,
             });
         }
     }
+}
+
+/// Narrowly detect Go/WASM child components inside a detected Node project.
+/// For each immediate subdirectory that contains a `go.mod`, if it looks WASM-targeted
+/// (a `.go` source imports `syscall/js`, or the project exposes a wasm npm script),
+/// emit a `go`/`wasm` Component driven by that npm script.
+fn detect_go_wasm_components(dir: &std::path::Path, scripts: &[String]) -> Vec<Component> {
+    let mut components = Vec::new();
+    let wasm_script = scripts
+        .iter()
+        .find(|s| s.to_lowercase().contains("wasm"))
+        .cloned();
+
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return components;
+    };
+
+    for entry in entries.flatten() {
+        let sub = entry.path();
+        if !sub.is_dir() || !sub.join("go.mod").is_file() {
+            continue;
+        }
+        let is_wasm = go_uses_syscall_js(&sub) || wasm_script.is_some();
+        if !is_wasm {
+            continue;
+        }
+        let sub_name = sub
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if sub_name.is_empty() {
+            continue;
+        }
+        let mut label = sub_name.clone();
+        if let Some(c) = label.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        components.push(Component {
+            name: format!("{} WASM", label),
+            path: sub_name,
+            kind: "go".to_string(),
+            target: "wasm".to_string(),
+            build_script: wasm_script.as_ref().map(|s| format!("npm run {}", s)),
+            port: None,
+        });
+    }
+
+    components
+}
+
+fn go_uses_syscall_js(dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .filter(|e| e.path().extension().map(|x| x == "go").unwrap_or(false))
+        .any(|e| {
+            std::fs::read_to_string(&e.path())
+                .map(|c| c.contains("syscall/js"))
+                .unwrap_or(false)
+        })
 }
 
 fn file_contains(dir: &std::path::Path, filename: &str, needles: &[&str]) -> bool {
@@ -610,9 +688,163 @@ fn detect_python_project(dir: &std::path::Path, name: &str, group: &str) -> Opti
         uptime_seconds: None,
         runtime: "python".to_string(),
         last_run: None,
+        components: Vec::new(),
     })
 }
 
 pub fn detect_python(dir: &std::path::Path, name: &str, group: &str) -> Option<Project> {
     detect_python_project(dir, name, group)
+}
+
+pub fn detect_go(dir: &std::path::Path, name: &str, group: &str) -> Option<Project> {
+    if !dir.join("go.mod").is_file() || !dir.join("main.go").is_file() {
+        return None;
+    }
+    let port = {
+        let settings = SETTINGS.lock().unwrap();
+        settings.port_mappings.get(name).copied()
+    };
+    Some(Project {
+        name: name.to_string(),
+        path: dir.to_string_lossy().to_string(),
+        group: group.to_string(),
+        dev_script: "go run .".to_string(),
+        available_scripts: vec!["go run .".to_string()],
+        port,
+        framework: "Go".to_string(),
+        status: "stopped".to_string(),
+        pid: None,
+        uptime_seconds: None,
+        runtime: "go".to_string(),
+        last_run: None,
+        components: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Project;
+
+    #[test]
+    fn project_serializes_empty_components() {
+        let project = Project {
+            name: "p".to_string(),
+            path: "C:\\to\\p".to_string(),
+            group: "p".to_string(),
+            dev_script: "dev".to_string(),
+            available_scripts: vec![],
+            port: Some(5173),
+            framework: "Vite".to_string(),
+            status: "stopped".to_string(),
+            pid: None,
+            uptime_seconds: None,
+            runtime: "node".to_string(),
+            last_run: None,
+            components: Vec::new(),
+        };
+        let json = serde_json::to_value(&project).unwrap();
+        assert_eq!(json["components"], serde_json::json!([]));
+        assert_eq!(json["framework"], "Vite");
+    }
+}
+
+pub fn detect_rust(dir: &std::path::Path, name: &str, group: &str) -> Option<Project> {
+    let cargo_toml = dir.join("Cargo.toml");
+    if !cargo_toml.is_file() {
+        return None;
+    }
+    let Ok(content) = std::fs::read_to_string(&cargo_toml) else {
+        return None;
+    };
+
+    let lower = content.to_lowercase();
+    // Skip workspace roots without a root package; they are containers for member crates.
+    if !lower.contains("[package]") {
+        return None;
+    }
+
+    // WASM crates are cdylib crates that pull in a wasm framework/bindgen tool.
+    let wasm_markers = [
+        "wasm-bindgen",
+        "wasm-pack",
+        "trunk",
+        "wasm-bindgen-futures",
+        "wasm-bindgen-test",
+        "yew",
+        "leptos",
+        "sycamore",
+        "dioxus",
+        "seeds",
+    ];
+    let is_wasm = lower.contains("cdylib")
+        && wasm_markers.iter().any(|m| lower.contains(m));
+    if is_wasm {
+        let is_trunk = dir.join("Trunk.toml").is_file()
+            || dir.join("index.html").is_file()
+            || lower.contains("trunk");
+
+        let dev_script = if is_trunk {
+            "trunk serve".to_string()
+        } else {
+            "wasm-pack build".to_string()
+        };
+
+        let port = {
+            let settings = SETTINGS.lock().unwrap();
+            if let Some(p) = settings.port_mappings.get(name) {
+                Some(*p)
+            } else if is_trunk {
+                Some(8080u16)
+            } else {
+                None
+            }
+        };
+
+        return Some(Project {
+            name: name.to_string(),
+            path: dir.to_string_lossy().to_string(),
+            group: group.to_string(),
+            dev_script: dev_script.clone(),
+            available_scripts: vec![dev_script],
+            port,
+            framework: if is_trunk {
+                "Rust WASM (Trunk)".to_string()
+            } else {
+                "Rust WASM".to_string()
+            },
+            status: "stopped".to_string(),
+            pid: None,
+            uptime_seconds: None,
+            runtime: "rust".to_string(),
+            last_run: None,
+            components: Vec::new(),
+        });
+    }
+
+    // Native Rust app: needs a runnable binary target so `cargo run` works.
+    let has_bin = dir.join("src/main.rs").is_file() || lower.contains("[[bin]]");
+    if !has_bin {
+        return None;
+    }
+
+    let port = {
+        let settings = SETTINGS.lock().unwrap();
+        settings.port_mappings.get(name).copied()
+    };
+
+    Some(Project {
+        name: name.to_string(),
+        path: dir.to_string_lossy().to_string(),
+        group: group.to_string(),
+        dev_script: "cargo run".to_string(),
+        available_scripts: vec!["cargo run".to_string()],
+        port,
+        framework: "Rust".to_string(),
+        status: "stopped".to_string(),
+        pid: None,
+        uptime_seconds: None,
+        runtime: "rust".to_string(),
+        last_run: None,
+        components: Vec::new(),
+    })
 }

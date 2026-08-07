@@ -80,7 +80,7 @@ export default function Logs() {
           ref={scrollerRef}
           onScroll={onScroll}
           className="flex-1 p-md font-code-sm text-code-sm overflow-y-auto no-scrollbar"
-          style={{ minHeight: "400px" }}
+          style={{ minHeight: "900px" }}
         >
           {filtered.length === 0 ? (
             <p className="text-zinc-500">[Dev Manager] Waiting for process output...</p>

@@ -155,6 +155,10 @@ fn scan_projects() -> Vec<Project> {
                     scanner::add_project(&mut projects, &dir_name, &group, &path, &pkg_path);
                 } else if let Some(py) = scanner::detect_python(&path, &dir_name, &group) {
                     projects.push(py);
+                } else if let Some(go) = scanner::detect_go(&path, &dir_name, &group) {
+                    projects.push(go);
+                } else if let Some(rs) = scanner::detect_rust(&path, &dir_name, &group) {
+                    projects.push(rs);
                 } else {
                     if let Ok(sub_entries) = std::fs::read_dir(&path) {
                         for sub in sub_entries.flatten() {
@@ -177,6 +181,10 @@ fn scan_projects() -> Vec<Project> {
                                 let full_name = format!("{}/{}", dir_name, sub_name);
                                 if let Some(py) = scanner::detect_python(&sub_path, &full_name, &group) {
                                     projects.push(py);
+                                } else if let Some(go) = scanner::detect_go(&sub_path, &full_name, &group) {
+                                    projects.push(go);
+                                } else if let Some(rs) = scanner::detect_rust(&sub_path, &full_name, &group) {
+                                    projects.push(rs);
                                 }
                             }
                         }
@@ -382,6 +390,15 @@ fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), Strin
         if let Some(p) = port {
             cmd.arg("--port").arg(p.to_string());
         }
+    } else if project.runtime == "go" {
+        cmd = command("cmd", &["/c", &script]);
+    } else if project.runtime == "rust" {
+        cmd = command("cmd", &["/c", &script]);
+        if let Some(p) = port {
+            if script.starts_with("trunk") {
+                cmd.arg("--port").arg(p.to_string());
+            }
+        }
     } else {
         cmd = command("cmd", &["/c", "npm", "run", &script]);
         if let Some(p) = port {
@@ -475,6 +492,10 @@ fn install_deps(app: tauri::AppHandle, name: &str) -> Result<(), String> {
 
     let install_cmd = if project.runtime == "python" {
         build_python_install_command(&project.path)
+    } else if project.runtime == "rust" {
+        "cargo build".to_string()
+    } else if project.runtime == "go" {
+        "go mod tidy".to_string()
     } else {
         "npm install".to_string()
     };
@@ -686,6 +707,7 @@ fn is_autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
 
 lazy_static::lazy_static! {
     static ref SYSINFO: std::sync::Mutex<sysinfo::System> = std::sync::Mutex::new(sysinfo::System::new());
+    static ref GPU_CACHE: std::sync::Mutex<Option<GpuStats>> = std::sync::Mutex::new(None);
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -701,6 +723,165 @@ struct ResourceStats {
     total_memory: u64,
     used_memory: u64,
     processes: HashMap<String, ProcessStat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu: Option<GpuStats>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+struct GpuProcessStat {
+    pid: u32,
+    name: String,
+    used_memory_bytes: u64,
+    utilization: f32,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct GpuStats {
+    available: bool,
+    vendor: String,
+    utilization: f32,
+    memory_used_bytes: u64,
+    memory_total_bytes: u64,
+    processes: Vec<GpuProcessStat>,
+}
+
+fn run_capture(program: &str, args: &[&str]) -> Option<String> {
+    let out = command(program, args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Per-PID GPU utilization (Windows perf counters). Counter instances are named
+/// like `pid_1234_luid_..._phys_0_eng_0_eng_1_3D`. Returns pid -> summed utilization.
+#[cfg(target_os = "windows")]
+fn collect_gpu_util_by_pid() -> HashMap<u32, f32> {
+    let mut map = HashMap::new();
+    let ps = "try { (Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction Stop).CounterSamples | Where-Object { $_.InstanceName -match 'pid_([0-9]+)' } | ForEach-Object { [PSCustomObject]@{ Pid=[int]$Matches[1]; V=[double]$_.CookedValue } } | Group-Object Pid | ForEach-Object { Write-Output (\"{0}={1}\" -f $_.Name, (($_.Group | Measure-Object -Property V -Sum).Sum)) } } catch { }";
+    if let Some(out) = run_capture("powershell", &["-NoProfile", "-Command", ps]) {
+        for line in out.lines() {
+            let line = line.trim();
+            if let Some((k, v)) = line.split_once('=') {
+                if let (Ok(pid), Ok(util)) = (k.parse::<u32>(), v.parse::<f32>()) {
+                    map.insert(pid, util);
+                }
+            }
+        }
+    }
+    map
+}
+
+fn collect_gpu() -> Option<GpuStats> {
+    // NVIDIA via nvidia-smi (global + per-process compute apps).
+    if let Some(global) = run_capture(
+        "nvidia-smi",
+        &[
+            "--query-gpu=utilization.gpu,memory.used,memory.total",
+            "--format=csv,noheader,nounits",
+        ],
+    ) {
+        let fields: Vec<&str> = global
+            .lines()
+            .next()?
+            .split(',')
+            .map(|s| s.trim())
+            .collect();
+        if fields.len() == 3 {
+            let utilization = fields[0].parse::<f32>().unwrap_or(0.0);
+            let mem_used_mib = fields[1].parse::<u64>().unwrap_or(0);
+            let mem_total_mib = fields[2].parse::<u64>().unwrap_or(0);
+
+            let mut processes = Vec::new();
+            #[cfg(target_os = "windows")]
+            let util_by_pid = collect_gpu_util_by_pid();
+            #[cfg(not(target_os = "windows"))]
+            let util_by_pid = HashMap::new();
+            if let Some(proc_out) = run_capture(
+                "nvidia-smi",
+                &[
+                    "--query-compute-apps=pid,process_name,used_memory",
+                    "--format=csv,noheader,nounits",
+                ],
+            ) {
+                for line in proc_out.lines() {
+                    let fields: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+                    if fields.len() < 2 {
+                        continue;
+                    }
+                    let Ok(pid) = fields[0].parse::<u32>() else {
+                        continue;
+                    };
+                    let mem_mib: u64 = fields[fields.len() - 1].parse().unwrap_or(0);
+                    let name = fields[1..fields.len() - 1].join(",").to_string();
+                    processes.push(GpuProcessStat {
+                        pid,
+                        name,
+                        used_memory_bytes: mem_mib * 1024 * 1024,
+                        utilization: util_by_pid.get(&pid).copied().unwrap_or(0.0),
+                    });
+                }
+            }
+
+            return Some(GpuStats {
+                available: true,
+                vendor: "NVIDIA".to_string(),
+                utilization,
+                memory_used_bytes: mem_used_mib * 1024 * 1024,
+                memory_total_bytes: mem_total_mib * 1024 * 1024,
+                processes,
+            });
+        }
+    }
+
+// Fallback (any vendor on Windows): aggregate GPU Engine utilization counters.
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(out) = run_capture(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-Command",
+                "try { $s=(Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction Stop).CounterSamples | Measure-Object -Property CookedValue -Sum; Write-Output $s.Sum } catch { Write-Output -1 }",
+            ],
+        ) {
+            if let Some(value) = out
+                .lines()
+                .map(|l| l.trim())
+                .find(|l| !l.is_empty())
+                .and_then(|l| l.parse::<f32>().ok())
+            {
+                if value >= 0.0 {
+                    let util_by_pid = collect_gpu_util_by_pid();
+                    let running: Vec<(String, u32)> = {
+                        let running = RUNNING_PROCESSES.lock().unwrap();
+                        running.iter().map(|(k, v)| (k.clone(), v.pid)).collect()
+                    };
+                    let mut processes = Vec::new();
+                    for (pid, util) in util_by_pid {
+                        if let Some(name) = running.iter().find(|(_, p)| *p == pid).map(|(n, _)| n) {
+                            processes.push(GpuProcessStat {
+                                pid,
+                                name: name.clone(),
+                                used_memory_bytes: 0,
+                                utilization: util,
+                            });
+                        }
+                    }
+                    return Some(GpuStats {
+                        available: true,
+                        vendor: "GPU Engine".to_string(),
+                        utilization: value,
+                        memory_used_bytes: 0,
+                        memory_total_bytes: 0,
+                        processes,
+                    });
+                }
+}
+        }
+    }
+
+    None
 }
 
 #[tauri::command]
@@ -737,11 +918,24 @@ fn get_resource_stats() -> ResourceStats {
         total_memory,
         used_memory,
         processes,
+        gpu: GPU_CACHE.lock().unwrap().clone(),
     }
 }
 
+fn spawn_gpu_sampler() {
+    std::thread::spawn(move || loop {
+        let start = std::time::Instant::now();
+        let gpu = collect_gpu();
+        *GPU_CACHE.lock().unwrap() = gpu;
+        // Refresh roughly every 2s, ignoring how long collection took.
+        let elapsed = start.elapsed();
+        let wait = std::time::Duration::from_secs(2).saturating_sub(elapsed);
+        std::thread::sleep(wait);
+    });
+}
+
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "Show Dev Server Manager", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "Show DevDock", true, None::<&str>)?;
     let start_all_item = MenuItem::with_id(app, "start_all", "Start All", true, None::<&str>)?;
     let stop_all_item = MenuItem::with_id(app, "stop_all", "Stop All", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
@@ -819,6 +1013,7 @@ pub fn run() {
             scanner::load_runtime(&get_runtime_path(&handle));
             scanner::load_history(&get_history_path(&handle));
             let settings = scanner::load_settings(&get_settings_path(&handle));
+            spawn_gpu_sampler();
             for name in &settings.auto_start {
                 let _ = start_project_internal(handle.clone(), name);
             }

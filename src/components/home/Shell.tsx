@@ -8,6 +8,7 @@ import Settings from "../../pages/Settings";
 import Home from "../../pages/Home";
 import { useProjects, useProjectsStore } from "../../context/ProjectsContext";
 import { useTheme, useThemeStore } from "../../context/ThemeContext";
+import SplashScreen from "../ui/SplashScreen";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -15,10 +16,16 @@ import { listen } from "@tauri-apps/api/event";
 import type { HealthStatus, ResourceStats } from "../../types";
 
 const Shell = () => {
-  const { projects, loadProjects } = useProjects();
+  const { projects, loading, loadProjects } = useProjects();
   const { toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [minSplashDone, setMinSplashDone] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setMinSplashDone(true), 900);
+    return () => clearTimeout(t);
+  }, []);
 
   const running = projects.filter((p) => p.status === "running");
   const runningKey = running.map((p) => p.name).join("|");
@@ -105,8 +112,12 @@ const Shell = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [loadProjects, navigate, toggleTheme]);
 
+  if (loading || !minSplashDone) {
+    return <SplashScreen />;
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-background text-on-background">
+    <div className="h-screen flex flex-col overflow-hidden bg-background text-on-background">
       <TitleBar />
       <Sidebar
         runningCount={running.length}
@@ -116,7 +127,7 @@ const Shell = () => {
         onRefresh={loadProjects}
       />
       <main
-        className={`${margin} flex-1 flex flex-col gap-lg min-w-0 px-4 sm:px-6 lg:px-10 xl:px-12 py-6 lg:py-12 transition-all duration-200`}
+        className={`${margin} flex-1 flex flex-col gap-lg min-w-0 min-h-0 overflow-auto px-4 sm:px-6 lg:px-10 xl:px-12 py-6 lg:py-12 transition-all duration-200`}
       >
         <Routes>
           <Route path="/" element={<Home />} />
