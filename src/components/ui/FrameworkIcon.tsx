@@ -148,7 +148,9 @@ const FRAMEWORK_ICONS: Record<string, string> = {
 
 type Role = "server" | "client" | "neutral";
 
-function roleOf(project: Project): Role {
+type FrameworkIconInfo = Pick<Project, "name" | "framework">;
+
+function roleOf(project: FrameworkIconInfo): Role {
   const lower = project.name.toLowerCase();
   if (project.framework.toLowerCase() === "fastapi") return "server";
   if (/server|backend|back-end|api|service|worker|engine/.test(lower)) return "server";
@@ -162,7 +164,7 @@ const ROLE_SVG: Record<Role, string> = {
   neutral: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
 };
 
-export default function FrameworkIcon({ project, className = "" }: { project: Project; className?: string }) {
+export default function FrameworkIcon({ project, className = "" }: { project: FrameworkIconInfo; className?: string }) {
   const framework = project.framework.toLowerCase();
   const role = roleOf(project);
 

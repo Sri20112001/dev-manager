@@ -3,7 +3,6 @@ import { useParams, useNavigate } from "react-router-dom";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import type { Project, LogEntry, AppSettings, ProjectOverride } from "../types";
-import { useProjects } from "../context/ProjectsContext";
 import { useToast } from "../components/ui/Toast";
 import ProjectDetailHeader from "../components/project-detail/ProjectDetailHeader";
 import DeploymentInfo from "../components/project-detail/DeploymentInfo";
@@ -11,14 +10,12 @@ import OverridesEditor from "../components/project-detail/OverridesEditor";
 import LogConsole from "../components/project-detail/LogConsole";
 import ResourceChart from "../components/project-detail/ResourceChart";
 import { useProcessMetrics } from "../hooks/useProcessMetrics";
-import { formatCpu, formatMemory } from "../utils/format";
 import { Loader2 } from "../components/ui/icons";
 
 export default function ProjectDetail() {
   const { name } = useParams<{ name: string }>();
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { resourceStats } = useProjects();
   const [project, setProject] = useState<Project | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [follow, setFollow] = useState(true);
@@ -229,21 +226,6 @@ export default function ProjectDetail() {
     }
   };
 
-  const processStat = resourceStats?.processes[project.name];
-  const cpuLabel = processStat
-    ? `${formatCpu(processStat.cpu)} · ${formatMemory(processStat.memory)}`
-    : null;
-
-  const gpu = resourceStats?.gpu;
-  const gpuProcess = gpu?.available
-    ? gpu.processes.find(
-        (p) => p.pid === project.pid || (project.runtime === "python" && p.name.toLowerCase().includes("python"))
-      )
-    : undefined;
-  const gpuBytes = isRunning && gpuProcess ? gpuProcess.used_memory_bytes : null;
-  const gpuUtil = isRunning && gpuProcess ? gpuProcess.utilization : null;
-  const gpuLabel = gpuBytes != null ? formatMemory(gpuBytes) : null;
-
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
       <ProjectDetailHeader
@@ -267,9 +249,6 @@ export default function ProjectDetail() {
           <DeploymentInfo
             project={project}
             isRunning={isRunning}
-            cpu={cpuLabel}
-            gpu={gpuLabel}
-            gpuUtil={gpuUtil}
             onOpenExplorer={openExplorer}
             onOpenVSCode={openVSCode}
           />

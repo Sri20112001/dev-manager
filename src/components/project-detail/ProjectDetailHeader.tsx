@@ -2,15 +2,7 @@ import type { Project } from "../../types";
 import Button from "../ui/Button";
 import Badge from "../ui/Badge";
 import { formatUptime } from "../../utils/format";
-import { ArrowLeft, Zap, Code, Triangle, Terminal, Rocket, RefreshCw, Square, ExternalLink, Play, Download, type LucideIcon } from "../ui/icons";
-
-const FRAMEWORK_ICONS: Record<string, LucideIcon> = {
-  Vite: Zap,
-  React: Code,
-  "Next.js": Triangle,
-  CRA: Code,
-  Node: Terminal,
-};
+import { ArrowLeft, Rocket, RefreshCw, Square, ExternalLink, Play, Download } from "../ui/icons";
 
 interface ProjectDetailHeaderProps {
   project: Project;
@@ -39,7 +31,6 @@ export default function ProjectDetailHeader({
   onToggleAutoStart,
   onLaunch,
 }: ProjectDetailHeaderProps) {
-  const ProjectIcon = FRAMEWORK_ICONS[project.framework] ?? Code;
   return (
     <div className="relative overflow-hidden rounded-2xl border bg-surface-container-low shadow-sm">
       <div

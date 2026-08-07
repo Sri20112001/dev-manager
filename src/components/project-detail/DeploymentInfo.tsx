@@ -10,15 +10,11 @@ import {
   PlayCircle,
   Timer,
   Database,
-  Cpu,
 } from "../ui/icons";
 
 interface DeploymentInfoProps {
   project: Project;
   isRunning: boolean;
-  cpu: string | null;
-  gpu: string | null;
-  gpuUtil: number | null;
   onOpenExplorer: () => void;
   onOpenVSCode: () => void;
 }
@@ -26,9 +22,6 @@ interface DeploymentInfoProps {
 export default function DeploymentInfo({
   project,
   isRunning,
-  cpu,
-  gpu,
-  gpuUtil,
   onOpenExplorer,
   onOpenVSCode,
 }: DeploymentInfoProps) {
