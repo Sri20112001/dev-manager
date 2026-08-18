@@ -9,11 +9,12 @@ import DeploymentInfo from "../components/project-detail/DeploymentInfo";
 import OverridesEditor from "../components/project-detail/OverridesEditor";
 import LogConsole from "../components/project-detail/LogConsole";
 import ResourceChart from "../components/project-detail/ResourceChart";
+import WorkspaceDetail from "../components/project-detail/WorkspaceDetail";
 import { useProcessMetrics } from "../hooks/useProcessMetrics";
 import { Loader2 } from "../components/ui/icons";
 
 export default function ProjectDetail() {
-  const { name } = useParams<{ name: string }>();
+  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [project, setProject] = useState<Project | null>(null);
@@ -25,10 +26,10 @@ export default function ProjectDetail() {
   const [overrideDirty, setOverrideDirty] = useState(false);
 
   const syncProjectState = async () => {
-    if (!name) return;
+    if (!id) return;
     try {
       const projects = await invoke<Project[]>("scan_projects");
-      const currentProject = projects.find((x) => x.name === name);
+      const currentProject = projects.find((x) => x.id === id);
       if (currentProject) setProject(currentProject);
     } catch (err) {
       console.error("Failed to sync project status", err);
@@ -36,9 +37,9 @@ export default function ProjectDetail() {
   };
 
   const loadLogs = async () => {
-    if (!name) return;
+    if (!id) return;
     try {
-      const entries = await invoke<LogEntry[]>("get_project_logs", { name });
+      const entries = await invoke<LogEntry[]>("get_project_logs", { id });
       setLogs(entries);
     } catch (err) {
       console.error("Failed to load logs", err);
@@ -46,11 +47,11 @@ export default function ProjectDetail() {
   };
 
   const loadAutoStart = async () => {
-    if (!name) return;
+    if (!id) return;
     try {
       const settings = await invoke<AppSettings>("get_settings");
-      setAutoStart(settings.auto_start.includes(name));
-      setOverride(settings.overrides[name] ?? {});
+      setAutoStart(settings.auto_start.includes(id));
+      setOverride(settings.overrides[id] ?? {});
     } catch (err) {
       console.error("Failed to load settings", err);
     }
@@ -60,28 +61,28 @@ export default function ProjectDetail() {
     syncProjectState();
     loadLogs();
     loadAutoStart();
-  }, [name]);
+  }, [id]);
 
   useEffect(() => {
-    if (!name) return;
+    if (!id) return;
     const unlistenInstall = listen("install-finished", () => {
       setInstalling(false);
-      toast("success", `Dependencies installed for ${name}`);
+      toast("success", "Dependencies installed");
     });
     return () => {
       unlistenInstall.then((fn) => fn());
     };
-  }, [name, toast]);
+  }, [id, toast]);
 
   useEffect(() => {
-    if (!name) return;
+    if (!id) return;
 
     const unlisteners: UnlistenFn[] = [];
     let cancelled = false;
 
     const setupListeners = async () => {
       const unlistenLog = await listen<LogEntry>("process-log", (event) => {
-        if (event.payload.project === name) {
+        if (event.payload.project_id === id) {
           setLogs((prev) => [...prev.slice(-499), event.payload]);
         }
       });
@@ -103,9 +104,9 @@ export default function ProjectDetail() {
       cancelled = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [name]);
+  }, [id]);
 
-  const metrics = useProcessMetrics(name);
+  const metrics = useProcessMetrics(id);
 
   if (!project) {
     return (
@@ -118,11 +119,15 @@ export default function ProjectDetail() {
     );
   }
 
+  if (project.kind === "workspace") {
+    return <WorkspaceDetail project={project} />;
+  }
+
   const isRunning = project.status === "running";
 
   const handleStart = async () => {
     try {
-      await invoke("start_project", { name });
+      await invoke("start_project", { id });
       toast("success", `${project.name} started`);
     } catch (err) {
       toast("error", `Failed to start ${project.name}: ${err}`);
@@ -132,7 +137,7 @@ export default function ProjectDetail() {
 
   const handleStop = async () => {
     try {
-      await invoke("stop_project", { name });
+      await invoke("stop_project", { id });
       toast("info", `${project.name} stopped`);
     } catch (err) {
       toast("error", `Failed to stop ${project.name}: ${err}`);
@@ -142,7 +147,7 @@ export default function ProjectDetail() {
 
   const handleRestart = async () => {
     try {
-      await invoke("restart_project", { name });
+      await invoke("restart_project", { id });
       toast("info", `Restarting ${project.name}...`);
     } catch (err) {
       toast("error", `Failed to restart ${project.name}: ${err}`);
@@ -153,7 +158,7 @@ export default function ProjectDetail() {
   const handleInstallDeps = async () => {
     setInstalling(true);
     try {
-      await invoke("install_deps", { name });
+      await invoke("install_deps", { id });
       toast("info", `Installing dependencies for ${project.name}...`);
     } catch (err) {
       setInstalling(false);
@@ -168,14 +173,20 @@ export default function ProjectDetail() {
       const cleaned: ProjectOverride = {};
       if (override.dev_script && override.dev_script.trim()) cleaned.dev_script = override.dev_script.trim();
       if (override.port) cleaned.port = Number(override.port);
+      if (override.entry_file && override.entry_file.trim()) {
+        cleaned.entry_file = override.entry_file.trim();
+      }
+      if (override.start_command && override.start_command.trim()) {
+        cleaned.start_command = override.start_command.trim();
+      }
       if (override.env) {
         const filteredEnv = Object.fromEntries(
           Object.entries(override.env).filter(([k]) => k && k.trim() !== "")
         );
         if (Object.keys(filteredEnv).length > 0) cleaned.env = filteredEnv;
       }
-      if (Object.keys(cleaned).length === 0) delete overrides[name!];
-      else overrides[name!] = cleaned;
+      if (Object.keys(cleaned).length === 0) delete overrides[id!];
+      else overrides[id!] = cleaned;
       await invoke("save_settings", { settings: { ...settings, overrides } });
       setOverrideDirty(false);
       toast("success", "Overrides saved");
@@ -214,10 +225,10 @@ export default function ProjectDetail() {
   const toggleAutoStart = async () => {
     try {
       const settings = await invoke<AppSettings>("get_settings");
-      const has = settings.auto_start.includes(project.name);
+      const has = settings.auto_start.includes(project.id);
       const auto_start = has
-        ? settings.auto_start.filter((n) => n !== project.name)
-        : [...settings.auto_start, project.name];
+        ? settings.auto_start.filter((n) => n !== project.id)
+        : [...settings.auto_start, project.id];
       await invoke("save_settings", { settings: { ...settings, auto_start } });
       setAutoStart(!has);
       toast(has ? "info" : "success", has ? "Removed from auto-start" : "Will start on launch");
@@ -258,6 +269,8 @@ export default function ProjectDetail() {
             defaultScript={project.dev_script}
             availableScripts={project.available_scripts ?? []}
             defaultPort={project.port}
+            projectPath={project.path}
+            runtime={project.runtime}
             dirty={overrideDirty}
             onOverrideChange={handleOverrideChange}
             onSave={saveOverride}

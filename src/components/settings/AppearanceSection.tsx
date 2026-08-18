@@ -1,24 +1,17 @@
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "../../context/ThemeContext";
 import SettingsSection from "./SettingsSection";
 import SettingsButton from "./SettingsButton";
-import { Palette, SlidersHorizontal, FolderArchive, Moon, Sun, CheckCircle2 } from "../ui/icons";
+import { Palette, SlidersHorizontal, FolderArchive, Moon, Sun, Check } from "../ui/icons";
 
 export const ACCENTS = [
-  // { id: "cyan", label: "Cyan", swatch: "#06b6d4" },
+  { id: "cyan", label: "Cyan", swatch: "#06b6d4" },
   { id: "teal", label: "Teal", swatch: "#14b8a6" },
-  // { id: "emerald", label: "Emerald", swatch: "#10b981" },
   { id: "sky", label: "Sky", swatch: "#0ea5e9" },
   { id: "blue", label: "Blue", swatch: "#3b82f6" },
-  // { id: "indigo", label: "Indigo", swatch: "#6366f1" },
   { id: "violet", label: "Violet", swatch: "#8b5cf6" },
-  // { id: "purple", label: "Purple", swatch: "#a855f7" },
-  // { id: "fuchsia", label: "Fuchsia", swatch: "#d946ef" },
-  // { id: "pink", label: "Pink", swatch: "#ec4899" },
   { id: "rose", label: "Rose", swatch: "#f43f5e" },
-  // { id: "orange", label: "Orange", swatch: "#f97316" },
-  // { id: "amber", label: "Amber", swatch: "#f59e0b" },
-  // { id: "yellow", label: "Yellow", swatch: "#eab308" },
   { id: "slate", label: "Slate", swatch: "#64748b" },
 ] as const;
 
@@ -32,106 +25,100 @@ interface AppearanceSectionProps {
 
 export default function AppearanceSection({ autostart, onToggleAutostart, onError }: AppearanceSectionProps) {
   const { theme, accent, setTheme, setAccent } = useTheme();
+  const [logsDir, setLogsDir] = useState<string | null>(null);
+
+  useEffect(() => {
+    invoke<string>("get_logs_dir")
+      .then(setLogsDir)
+      .catch(() => setLogsDir(null));
+  }, []);
 
   return (
     <>
-      <SettingsSection icon={Palette} title="Interface Theme" description="Select workspace visual style.">
-        <div className="grid grid-cols-2 gap-md pt-xs">
-          {(["dark", "light"] as const).map((t) => {
-            const isSelected = theme === t;
-            return (
-              <button
-                key={t}
-                onClick={() => setTheme(t)}
-                className={`flex items-center justify-between p-md rounded-xl border-2 transition-all ${
-                  isSelected
-                    ? "border-primary bg-primary-container/20 text-on-surface"
-                    : "border-outline-variant/30 bg-surface-container-lowest text-on-surface-variant hover:border-outline-variant"
-                }`}
-              >
-                <div className="flex items-center gap-md">
-                  {t === "dark" ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
-                  <span className="font-title-sm capitalize font-medium">{t} Mode</span>
-                </div>
-                {isSelected && (
-                  <CheckCircle2 className="text-primary w-[18px] h-[18px]" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </SettingsSection>
-
-      <SettingsSection
-        icon={Palette}
-        iconTone="text-secondary"
-        title="Accent Color"
-        description="Pick the highlighted accent color used across the interface."
-      >
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-md pt-xs">
-          {ACCENTS.map((a) => {
-            const isSelected = accent === a.id;
-            return (
-              <button
-                key={a.id}
-                onClick={() => setAccent(a.id as AccentId)}
-                className={`flex flex-col items-center gap-1.5 p-md rounded-xl border-2 transition-all ${
-                  isSelected
-                    ? "border-primary bg-primary-container/20"
-                    : "border-outline-variant/30 bg-surface-container-lowest hover:border-outline-variant"
-                }`}
-              >
-                <span
-                  className="h-8 w-8 rounded-full ring-2 ring-black/10"
-                  style={{ backgroundColor: a.swatch }}
-                />
-                <span className="font-title-sm text-xs capitalize font-medium text-on-surface-variant">
-                  {a.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </SettingsSection>
-
-      <SettingsSection
-        icon={SlidersHorizontal}
-        iconTone="text-secondary"
-        title="System Options"
-        description="Configure system integration and application logs."
-      >
-        <div className="flex items-center justify-between py-xs">
-          <div>
-            <p className="font-body-md text-on-surface font-medium">Launch at Startup</p>
-            <p className="font-body-sm text-on-surface-variant">Start DevDock when Windows logs in.</p>
+      <SettingsSection icon={Palette} title="Interface" description="Visual style for the workspace.">
+        <div className="flex flex-col gap-md">
+          <div className="flex items-center justify-between gap-md">
+            <span className="font-body-sm text-on-surface-variant">Theme</span>
+            <div className="flex items-center bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-1 gap-1">
+              {(["dark", "light"] as const).map((t) => {
+                const isSelected = theme === t;
+                return (
+                  <button
+                    key={t}
+                    onClick={() => setTheme(t)}
+                    className={`flex items-center gap-1.5 px-lg py-1.5 rounded-lg font-label-md text-label-md transition-all ${
+                      isSelected ? "bg-primary text-on-primary font-semibold" : "text-on-surface-variant hover:text-on-surface"
+                    }`}
+                  >
+                    {t === "dark" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                    {t === "dark" ? "Dark" : "Light"}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <button
-            role="switch"
-            aria-checked={autostart}
-            onClick={onToggleAutostart}
-            className={`w-12 h-6 rounded-full transition-colors relative shrink-0 p-0.5 ${
-              autostart ? "bg-primary" : "bg-surface-variant border border-outline-variant"
-            }`}
-          >
-            <span
-              className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                autostart ? "translate-x-6" : "translate-x-0"
+
+          <div className="flex items-center justify-between gap-md border-t border-outline-variant/30 pt-md">
+            <span className="font-body-sm text-on-surface-variant">Accent</span>
+            <div className="flex items-center gap-1.5">
+              {ACCENTS.map((a) => {
+                const isSelected = accent === a.id;
+                return (
+                  <button
+                    key={a.id}
+                    onClick={() => setAccent(a.id as AccentId)}
+                    title={a.label}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform hover:scale-110 ${
+                      isSelected ? "ring-2 ring-primary ring-offset-2 ring-offset-surface" : "ring-1 ring-black/20"
+                    }`}
+                    style={{ backgroundColor: a.swatch }}
+                  >
+                    {isSelected && <Check className="w-4 h-4 text-black/70" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </SettingsSection>
+
+      <SettingsSection icon={SlidersHorizontal} iconTone="text-secondary" title="System" description="OS integration and application data.">
+        <div className="flex flex-col">
+          <div className="flex items-center justify-between gap-md py-sm">
+            <div>
+              <p className="font-body-md text-on-surface font-medium">Launch at startup</p>
+              <p className="font-body-sm text-on-surface-variant">Start DevDock when Windows logs in.</p>
+            </div>
+            <button
+              role="switch"
+              aria-checked={autostart}
+              onClick={onToggleAutostart}
+              className={`w-12 h-6 rounded-full transition-colors relative shrink-0 p-0.5 ${
+                autostart ? "bg-primary" : "bg-surface-variant border border-outline-variant"
               }`}
-            />
-          </button>
-        </div>
-
-        <div className="flex items-center justify-between pt-md border-t border-outline-variant/30">
-          <div>
-            <p className="font-body-md text-on-surface font-medium">Application Logs</p>
-            <p className="font-body-sm text-on-surface-variant">Access raw terminal outputs saved to disk.</p>
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                  autostart ? "translate-x-6" : "translate-x-0"
+                }`}
+              />
+            </button>
           </div>
-          <SettingsButton
-            icon={FolderArchive}
-            onClick={() => invoke("open_logs_folder").catch((e) => onError(`Error: ${e}`))}
-          >
-            Open Logs Folder
-          </SettingsButton>
+
+          <div className="flex items-center justify-between gap-md py-sm border-t border-outline-variant/30">
+            <div className="min-w-0">
+              <p className="font-body-md text-on-surface font-medium">Application logs</p>
+              <p className="font-code-sm text-code-sm text-on-surface-variant/70 truncate max-w-[320px]">
+                {logsDir ?? "Loading logs directory..."}
+              </p>
+            </div>
+            <SettingsButton
+              icon={FolderArchive}
+              onClick={() => invoke("open_logs_folder").catch((e) => onError(`Error: ${e}`))}
+            >
+              Open Folder
+            </SettingsButton>
+          </div>
         </div>
       </SettingsSection>
     </>

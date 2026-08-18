@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AppWindow, ArrowUpDown, ArrowUp, ArrowDown, Check, ChevronDown } from "./icons";
+import { ArrowUp, ArrowDown, Check, ChevronDown } from "./icons";
 export type { SortKey } from "./searchOptions";
 import { sortOptions } from "./searchOptions";
 import type { SortKey } from "./searchOptions";
@@ -23,16 +23,23 @@ export default function SearchMenu({
   sortDir,
   onSortDirChange,
 }: SearchMenuProps) {
-  const [open, setOpen] = useState(false);
+  const [openFw, setOpenFw] = useState(false);
+  const [openSort, setOpenSort] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!openFw && !openSort) return;
     const onOutside = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpenFw(false);
+        setOpenSort(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpenFw(false);
+        setOpenSort(false);
+      }
     };
     window.addEventListener("mousedown", onOutside);
     window.addEventListener("keydown", onKey);
@@ -40,26 +47,30 @@ export default function SearchMenu({
       window.removeEventListener("mousedown", onOutside);
       window.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [openFw, openSort]);
+
+  const currentSort = sortOptions.find((o) => o.value === sort);
+
+  const selectBtn =
+    "flex items-center gap-1 text-xs text-on-surface-variant hover:text-on-surface bg-surface-container px-2 py-1.5 rounded border border-outline-variant transition-colors";
 
   return (
-    <div className="w-full flex flex-wrap items-center justify-between gap-sm rounded-xl border border-outline-variant/60 bg-surface-container-low p-sm">
-      <div className="relative" ref={ref}>
+    <div className="flex items-center gap-sm shrink-0" ref={ref}>
+      {/* Frameworks */}
+      <div className="relative">
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="inline-flex items-center gap-1.5 bg-surface-container border border-outline-variant/60 rounded-lg px-md py-1.5 text-xs font-medium text-on-surface hover:bg-surface-variant transition-all"
+          onClick={() => {
+            setOpenFw((o) => !o);
+            setOpenSort(false);
+          }}
+          className={selectBtn}
         >
-          <AppWindow className="w-[18px] h-[18px] text-primary" />
-          <span>Framework</span>
-          <span className="font-code-sm text-on-surface-variant max-w-[140px] truncate">
-            {framework === "all" ? "All" : framework}
-          </span>
-          <ChevronDown className={`w-4 h-4 transition-transform ${open ? "rotate-180" : ""}`} />
+          <span>{framework === "all" ? "Frameworks" : framework}</span>
+          <ChevronDown className="w-4 h-4" />
         </button>
-
-        {open && (
-          <div className="absolute left-0 top-full mt-sm w-56 z-20 bg-surface-container-lowest border border-outline-variant/60 rounded-xl shadow-xl p-sm">
+        {openFw && (
+          <div className="absolute left-0 top-full mt-sm w-52 z-20 bg-surface-container-lowest border border-outline-variant/60 rounded-lg shadow-xl p-sm">
             {["all", ...frameworks].map((fw) => {
               const isActive = framework === fw;
               return (
@@ -68,7 +79,7 @@ export default function SearchMenu({
                   type="button"
                   onClick={() => {
                     onFrameworkChange(fw);
-                    setOpen(false);
+                    setOpenFw(false);
                   }}
                   className={`w-full flex items-center justify-between px-sm py-1.5 rounded-md font-label-caps text-xs text-left transition-all ${
                     isActive
@@ -85,27 +96,58 @@ export default function SearchMenu({
         )}
       </div>
 
-      <div className="flex items-center gap-sm">
-        <ArrowUpDown className="w-[18px] h-[18px] text-on-surface-variant" />
-        <select
-          value={sort}
-          onChange={(e) => onSortChange(e.target.value as SortKey)}
-          className="bg-surface-container-lowest border border-outline-variant/60 rounded-lg px-sm py-1.5 text-xs font-medium text-on-surface focus:outline-none focus:border-primary cursor-pointer"
-        >
-          {sortOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+      {/* Sort */}
+      <div className="relative">
         <button
           type="button"
-          onClick={() => onSortDirChange(sortDir === "asc" ? "desc" : "asc")}
-          title={sortDir === "asc" ? "Ascending" : "Descending"}
-          className="p-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-highest rounded-lg transition-all"
+          onClick={() => {
+            setOpenSort((o) => !o);
+            setOpenFw(false);
+          }}
+          className={selectBtn}
         >
-          {sortDir === "asc" ? <ArrowUp className="w-[18px] h-[18px]" /> : <ArrowDown className="w-[18px] h-[18px]" />}
+          <span>Sort: {currentSort?.label ?? "Name"}</span>
+          <ChevronDown className="w-4 h-4" />
         </button>
+        {openSort && (
+          <div className="absolute right-0 top-full mt-sm w-52 z-20 bg-surface-container-lowest border border-outline-variant/60 rounded-lg shadow-xl p-sm">
+            {sortOptions.map((o) => {
+              const isActive = sort === o.value;
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => {
+                    onSortChange(o.value);
+                    setOpenSort(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-sm py-1.5 rounded-md font-label-caps text-xs text-left transition-all ${
+                    isActive
+                      ? "bg-primary-container/30 text-primary font-semibold"
+                      : "text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest"
+                  }`}
+                >
+                  {o.label}
+                  {isActive && <Check className="w-4 h-4" />}
+                </button>
+              );
+            })}
+            <div className="border-t border-outline-variant/40 mt-sm pt-sm flex items-center gap-sm">
+              <span className="font-label-caps text-[10px] text-on-surface-variant uppercase tracking-wider ml-sm">
+                Direction
+              </span>
+              <button
+                type="button"
+                onClick={() => onSortDirChange(sortDir === "asc" ? "desc" : "asc")}
+                title={sortDir === "asc" ? "Ascending" : "Descending"}
+                className="flex items-center gap-1 ml-auto text-xs text-on-surface-variant hover:text-primary bg-surface-container px-2 py-1 rounded border border-outline-variant transition-colors"
+              >
+                {sortDir === "asc" ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />}
+                {sortDir === "asc" ? "Asc" : "Desc"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

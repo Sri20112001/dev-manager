@@ -21,9 +21,9 @@ export default function RecentlyRunList({ projects }: { projects: Project[] }) {
       ) : (
         <ul className="divide-y divide-outline-variant/30">
           {projects.slice(0, 8).map((p) => (
-            <li key={p.name}>
+            <li key={p.id}>
               <Link
-                to={`/project/${encodeURIComponent(p.name)}`}
+                to={`/project/${encodeURIComponent(p.id)}`}
                 className="px-lg py-2.5 flex items-center gap-md hover:bg-surface-container transition-colors group"
               >
                 <FrameworkIcon project={p} className="text-lg size-6 shrink-0" />

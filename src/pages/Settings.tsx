@@ -1,87 +1,153 @@
-import { useState, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AppSettings } from "../types";
-import SettingsTabs, { SettingsTab } from "../components/settings/SettingsTabs";
+import { useTheme } from "../context/ThemeContext";
+import { useProjects } from "../context/ProjectsContext";
+import { useSettingsEditor } from "../hooks/useSettingsEditor";
+import { useBridgeStatus } from "../hooks/useBridgeStatus";
+import SettingsTabs, { SettingsTab, SettingsNavGroup } from "../components/settings/SettingsTabs";
 import ScanningSection from "../components/settings/ScanningSection";
 import PortMappingsSection from "../components/settings/PortMappingsSection";
 import AutoStartSection from "../components/settings/AutoStartSection";
 import AppearanceSection from "../components/settings/AppearanceSection";
+import CompanionSection from "../components/settings/CompanionSection";
 import SettingsFooter from "../components/settings/SettingsFooter";
+import { Cable, FolderOpen, Router, Play, Palette, Loader2 } from "../components/ui/icons";
 
-type SettingsMessage = { type: "error" | "success"; text: string } | null;
-
-const DEFAULT_SETTINGS: AppSettings = {
-  scan_directories: [],
-  port_mappings: {},
-  auto_start: [],
-  overrides: {},
-  theme: "light",
-  exclude_directories: [],
-};
+const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 export default function Settings() {
+  const { settings, isDirty, saving, message, autostart, setAutostart, update, save, reset, notify } =
+    useSettingsEditor();
+  const { theme, accent } = useTheme();
+  const { projects } = useProjects();
+  const bridge = useBridgeStatus();
   const [activeTab, setActiveTab] = useState<SettingsTab>("scanning");
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<SettingsMessage>(null);
-  const [autostart, setAutostart] = useState(false);
+
+  const navGroups: SettingsNavGroup[] = useMemo(
+    () => [
+      {
+        label: "Workspace",
+        items: [
+          {
+            id: "scanning",
+            label: "Scanning",
+            icon: FolderOpen,
+            meta: `${settings?.scan_directories.length ?? 0} roots · ${projects.length} projects`,
+          },
+          {
+            id: "ports",
+            label: "Ports",
+            icon: Router,
+            meta: `${Object.keys(settings?.port_mappings ?? {}).length} overrides`,
+          },
+        ],
+      },
+      {
+        label: "Runtime",
+        items: [
+          {
+            id: "autostart",
+            label: "Auto-start",
+            icon: Play,
+            meta: `${settings?.auto_start.length ?? 0} services`,
+          },
+        ],
+      },
+      {
+        label: "System",
+        items: [
+          {
+            id: "appearance",
+            label: "Appearance",
+            icon: Palette,
+            meta: `${cap(theme)} · ${cap(accent)}`,
+          },
+          {
+            id: "companion",
+            label: "Companion",
+            icon: Cable,
+            meta:
+              bridge.status?.running && bridge.status.enabled
+                ? `Active · 127.0.0.1:${bridge.status.port ?? "?"}`
+                : bridge.loading
+                  ? "Loading..."
+                  : "Offline",
+          },
+        ],
+      },
+    ],
+    [settings, projects.length, theme, accent, bridge.status, bridge.loading]
+  );
 
   useEffect(() => {
-    invoke<AppSettings>("get_settings")
-      .then(setSettings)
-      .catch(console.error);
-    invoke<boolean>("is_autostart_enabled")
-      .then(setAutostart)
-      .catch(() => setAutostart(false));
-  }, []);
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        save();
+        return;
+      }
+      if (e.key === "Escape" && isDirty) {
+        const t = e.target as HTMLElement | null;
+        if (t && ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return;
+        e.preventDefault();
+        reset();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [save, reset, isDirty]);
 
-  const save = useCallback(async () => {
-    setSaving(true);
-    setMessage(null);
-    try {
-      await invoke("save_settings", { settings });
-      setMessage({ type: "success", text: "Settings saved successfully." });
-    } catch (e) {
-      setMessage({ type: "error", text: `Failed to save: ${e}` });
-    }
-    setSaving(false);
-  }, [settings]);
-
-  const toggleAutostart = async () => {
+  const toggleAutostart = useCallback(async () => {
     const next = !autostart;
     try {
       await invoke("set_autostart", { enabled: next });
       setAutostart(next);
     } catch (e) {
-      setMessage({ type: "error", text: `Autostart change failed: ${e}` });
+      notify(`Autostart change failed: ${e}`, "error");
     }
-  };
+  }, [autostart, setAutostart, notify]);
 
   return (
-    <div className="flex flex-col gap-lg">
+    <div className="flex flex-col gap-lg pb-24">
       <div className="flex items-center justify-between pb-md border-b border-outline-variant/30">
         <div>
           <h2 className="font-headline-md text-headline-md text-on-surface font-bold tracking-tight">Settings</h2>
           <p className="font-body-sm text-on-surface-variant">
-            Manage project discovery paths, static port rules, and desktop environment options.
+            Configure how DevDock discovers, runs, and manages projects.
           </p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-xl items-start">
-        <SettingsTabs active={activeTab} onChange={setActiveTab} />
+      <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-xl items-start">
+        <SettingsTabs groups={navGroups} active={activeTab} onChange={setActiveTab} />
 
-        <div className="md:col-span-3 flex flex-col gap-xl">
-          {activeTab === "scanning" && <ScanningSection settings={settings} setSettings={setSettings} />}
-          {activeTab === "ports" && <PortMappingsSection settings={settings} setSettings={setSettings} />}
-          {activeTab === "autostart" && <AutoStartSection settings={settings} setSettings={setSettings} />}
-          {activeTab === "appearance" && (
-            <AppearanceSection autostart={autostart} onToggleAutostart={toggleAutostart} onError={(text) => setMessage({ type: "error", text })} />
+        <div className="md:col-start-2 flex flex-col gap-xl min-w-0">
+          {!settings ? (
+            <div className="flex items-center gap-2 text-on-surface-variant font-body-sm">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Loading settings...
+            </div>
+          ) : (
+            <>
+              {activeTab === "scanning" && <ScanningSection settings={settings} update={update} />}
+              {activeTab === "ports" && <PortMappingsSection settings={settings} update={update} />}
+              {activeTab === "autostart" && <AutoStartSection settings={settings} update={update} />}
+              {activeTab === "appearance" && (
+                <AppearanceSection
+                  autostart={autostart}
+                  onToggleAutostart={toggleAutostart}
+                  onError={(text) => notify(text, "error")}
+                />
+              )}
+              {activeTab === "companion" && (
+                <CompanionSection bridge={bridge} onError={(text) => notify(text, "error")} />
+              )}
+            </>
           )}
         </div>
       </div>
 
-      <SettingsFooter saving={saving} message={message} onSave={save} />
+      <SettingsFooter saving={saving} isDirty={isDirty} message={message} onSave={save} onReset={reset} />
     </div>
   );
 }

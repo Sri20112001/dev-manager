@@ -10,6 +10,7 @@ import {
   PlayCircle,
   Timer,
   Database,
+  Terminal,
 } from "../ui/icons";
 
 interface DeploymentInfoProps {
@@ -28,7 +29,11 @@ export default function DeploymentInfo({
   const processPid = project.pid?.toString() ?? "—";
   const uptimeDisplay =
     project.uptime_seconds != null ? formatUptime(project.uptime_seconds) : "—";
-  const portDisplay = project.port ? `:${project.port}` : "Auto Assign";
+  const portDisplay = project.port
+    ? `:${project.port}`
+    : project.service_type === "web_server"
+      ? "Auto Assign"
+      : "—";
 
   return (
     <section
@@ -119,6 +124,13 @@ export default function DeploymentInfo({
           label="Active Script"
           value={project.dev_script}
           isCode
+        />
+        <InfoTile
+          icon={Terminal}
+          label="Run Command"
+          value={project.run_command}
+          isCode
+          highlight={Boolean(project.run_command)}
         />
         {!isRunning && (
           <InfoTile

@@ -1,93 +1,196 @@
 import { memo } from "react";
 import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
-import type { Project, HealthStatus } from "../../types";
-import Button from "../ui/Button";
-import FrameworkIcon from "../ui/FrameworkIcon";
-import StatusBadge from "./StatusBadge";
-import { RefreshCw, Square, ExternalLink, Play, Download } from "../ui/icons";
+import type { HealthStatus, Project } from "../../types";
+import { compactMemory } from "../../utils/format";
+import {
+  RefreshCw,
+  Square,
+  ExternalLink,
+  Play,
+  Download,
+  FileText,
+  SlidersHorizontal,
+  Terminal,
+} from "../ui/icons";
 
 interface ProjectRowProps {
   project: Project;
   health?: HealthStatus;
-  onStart: (name: string) => Promise<void>;
-  onStop: (name: string) => Promise<void>;
-  onRestart: (name: string) => Promise<void>;
-  onInstallDeps: (name: string) => Promise<void>;
+  depth?: number;
+  cpu?: number;
+  mem?: number;
+  onStart: (id: string) => Promise<void>;
+  onStop: (id: string) => Promise<void>;
+  onRestart: (id: string) => Promise<void>;
+  onInstallDeps: (id: string) => Promise<void>;
+  onSetEntryFile: (id: string) => Promise<void>;
 }
 
 const ProjectRow = memo(function ProjectRow({
   project,
   health,
+  depth = 0,
+  cpu,
+  mem,
   onStart,
   onStop,
   onRestart,
   onInstallDeps,
+  onSetEntryFile,
 }: ProjectRowProps) {
   const navigate = useNavigate();
   const isRunning = project.status === "running";
   const ready = health === "ready";
+  const isWebServer = project.service_type === "web_server";
+  const indent = { paddingLeft: `${16 + depth * 16}px` };
+
+  const openDetail = () => navigate(`/project/${encodeURIComponent(project.id)}`);
+  const openUrl = () => project.port && invoke("open_url", { url: `http://localhost:${project.port}` });
 
   return (
-    <li
-      onClick={() => navigate(`/project/${encodeURIComponent(project.name)}`)}
-      className="flex items-center gap-md flex-wrap px-lg py-2.5 border-b border-outline-variant/30 last:border-0 hover:bg-surface-container cursor-pointer transition-colors"
+    <div
+      onClick={openDetail}
+      style={indent}
+      className="flex items-center px-md py-1.5 hover:bg-surface-container-highest transition-colors group cursor-pointer"
     >
-      <span className="w-px self-stretch bg-outline-variant/60 mx-1" />
-      <FrameworkIcon project={project} className="size-5 shrink-0" />
-      <div className="min-w-0 flex-1">
-        <p className="font-body-md text-body-md text-on-surface font-medium truncate">{project.name}</p>
-        <p className="font-label-caps text-label-caps text-on-surface-variant uppercase truncate">
-          {project.framework} · <span className="font-code-sm lowercase">{project.path}</span>
-        </p>
-      </div>
-      <span className="font-code-sm text-code-sm shrink-0">
-        {project.port ? (
-          <span className="text-primary font-bold">{project.port}</span>
-        ) : (
-          <span className="text-on-surface-variant">Auto</span>
-        )}
+      <span
+        className={`w-1.5 h-1.5 rounded-full mr-3 shrink-0 ${
+          project.status === "running"
+            ? "bg-tertiary-container status-pulse"
+            : project.status === "partial"
+              ? "bg-secondary-container"
+              : "bg-outline"
+        }`}
+      />
+      <span className="text-[13px] text-on-surface min-w-[120px] truncate">{project.name}</span>
+      {project.has_override && (
+        <span
+          title="Has custom overrides configured"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-primary/30 bg-primary-container/20 text-primary font-label-caps text-[10px] uppercase font-bold shrink-0 mr-2"
+        >
+          <SlidersHorizontal className="w-3 h-3" />
+          Custom
+        </span>
+      )}
+      <span className="px-2 py-0.5 rounded bg-surface border border-outline-variant text-[11px] font-code-sm text-on-surface-variant mr-4 shrink-0">
+        {project.framework}
       </span>
-      <StatusBadge project={project} health={health} />
-      <div className="flex items-center gap-2 shrink-0 ml-auto" onClick={(e) => e.stopPropagation()}>
-        {isRunning ? (
-          <>
-            <Button variant="ghost" icon={RefreshCw} title="Restart" onClick={() => onRestart(project.name)} />
-            <Button variant="outline" icon={Square} className="hidden sm:inline-flex" onClick={() => onStop(project.name)}>
-              Stop
-            </Button>
-            <Button
-              variant="primary"
-              icon={ExternalLink}
-              disabled={!ready}
-              className="hidden sm:inline-flex"
-              onClick={() => project.port && invoke("open_url", { url: `http://localhost:${project.port}` })}
-            >
-              Open
-            </Button>
-            <Button variant="outline" icon={Square} className="sm:hidden" title="Stop" onClick={() => onStop(project.name)} />
-            <Button
-              variant="primary"
-              icon={ExternalLink}
-              className="sm:hidden"
-              title="Open"
-              disabled={!ready}
-              onClick={() => project.port && invoke("open_url", { url: `http://localhost:${project.port}` })}
-            />
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" icon={Play} title="Start" onClick={() => onStart(project.name)} />
-            <Button
-              variant="ghost"
-              icon={Download}
-              title="Install dependencies"
-              onClick={() => onInstallDeps(project.name)}
-            />
-          </>
-        )}
+      {isWebServer ? (
+        <span
+          onClick={(e) => {
+            e.stopPropagation();
+            openUrl();
+          }}
+          title={project.port ? `Open http://localhost:${project.port}` : "No port assigned"}
+          className={`font-code-sm text-[12px] shrink-0 ${
+            project.port ? "text-primary hover:underline cursor-pointer" : "text-on-surface-variant"
+          }`}
+        >
+          {project.port ? `:${project.port}` : "Auto"}
+        </span>
+      ) : project.pid ? (
+        <span className="font-code-sm text-[12px] text-on-surface-variant shrink-0">PID {project.pid}</span>
+      ) : null}
+      <div className="ml-auto flex items-center gap-6 font-code-sm text-[12px] text-on-surface-variant shrink-0">
+        <span className="w-16 text-right">{cpu != null ? `C:${cpu.toFixed(0)}%` : "-"}</span>
+        <span className="w-16 text-right">{mem != null ? `M:${compactMemory(mem)}` : "-"}</span>
+        <div className="flex items-center gap-1 ml-4 w-[130px] justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+          {isRunning ? (
+            <>
+              <button
+                className="p-0.5 hover:text-tertiary"
+                title="Restart"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRestart(project.id);
+                }}
+              >
+                <RefreshCw className="w-[16px] h-[16px]" />
+              </button>
+              <button
+                className="p-0.5 hover:text-error"
+                title="Stop"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStop(project.id);
+                }}
+              >
+                <Square className="w-[16px] h-[16px]" />
+              </button>
+              {isWebServer && (
+                <button
+                  className="p-0.5 hover:text-primary disabled:opacity-40"
+                  title="Open"
+                  disabled={!ready}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openUrl();
+                  }}
+                >
+                  <ExternalLink className="w-[16px] h-[16px]" />
+                </button>
+              )}
+              <button
+                className="p-0.5 hover:text-primary"
+                title="Logs"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openDetail();
+                }}
+              >
+                <Terminal className="w-[16px] h-[16px]" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="p-0.5 hover:text-tertiary"
+                title="Start"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStart(project.id);
+                }}
+              >
+                <Play className="w-[16px] h-[16px]" />
+              </button>
+              {project.service_type !== "desktop" && (
+                <button
+                  className="p-0.5 hover:text-primary"
+                  title="Set entry file"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSetEntryFile(project.id);
+                  }}
+                >
+                  <FileText className="w-[16px] h-[16px]" />
+                </button>
+              )}
+              <button
+                className="p-0.5 hover:text-primary"
+                title="Install dependencies"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInstallDeps(project.id);
+                }}
+              >
+                <Download className="w-[16px] h-[16px]" />
+              </button>
+              <button
+                className="p-0.5 hover:text-primary"
+                title="Logs"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openDetail();
+                }}
+              >
+                <Terminal className="w-[16px] h-[16px]" />
+              </button>
+            </>
+          )}
+        </div>
       </div>
-    </li>
+    </div>
   );
 });
 

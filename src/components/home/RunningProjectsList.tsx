@@ -30,9 +30,9 @@ export default function RunningProjectsList({ running }: { running: Project[] })
       ) : (
         <ul className="divide-y divide-outline-variant/30">
           {running.map((p) => (
-            <li key={p.name}>
+            <li key={p.id}>
               <Link
-                to={`/project/${encodeURIComponent(p.name)}`}
+                to={`/project/${encodeURIComponent(p.id)}`}
                 className="px-lg py-3 flex items-center gap-md hover:bg-surface-container transition-colors group"
               >
                 <span className="w-2 h-2 rounded-full bg-tertiary status-pulse shrink-0" />

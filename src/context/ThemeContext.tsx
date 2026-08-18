@@ -3,9 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AppSettings } from "../types";
 
 type Theme = "dark" | "light";
-type Accent = "teal" | "sky" | "blue" | "violet" | "rose" | "slate";
+type Accent = "cyan" | "teal" | "sky" | "blue" | "violet" | "rose" | "slate";
 
-const ACCENTS: Accent[] = ["teal", "sky", "blue", "violet", "rose", "slate"];
+const ACCENTS: Accent[] = ["cyan", "teal", "sky", "blue", "violet", "rose", "slate"];
 
 interface ThemeState {
   theme: Theme;
@@ -27,7 +27,7 @@ function applyAccent(accent: Accent) {
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
   theme: "dark",
-  accent: "teal",
+  accent: "cyan",
 
   initTheme: async () => {
     try {
@@ -35,13 +35,13 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
       const theme: Theme = settings.theme === "light" ? "light" : "dark";
       const accent: Accent = ACCENTS.includes(settings.accent as Accent)
         ? (settings.accent as Accent)
-        : "teal";
+        : "cyan";
       applyTheme(theme);
       applyAccent(accent);
       set({ theme, accent });
     } catch {
       applyTheme("dark");
-      applyAccent("teal");
+      applyAccent("cyan");
     }
   },
 

@@ -10,14 +10,14 @@ export interface ProcessMetric {
 
 const MAX_POINTS = 240;
 
-export function useProcessMetrics(name: string | undefined) {
+export function useProcessMetrics(id: string | undefined) {
   const resourceStats = useProjectsStore((s) => s.resourceStats);
   const [series, setSeries] = useState<ProcessMetric[]>([]);
   const buffer = useRef<ProcessMetric[]>([]);
 
   useEffect(() => {
-    if (!name) return;
-    const stat = resourceStats?.processes?.[name];
+    if (!id) return;
+    const stat = resourceStats?.processes?.[id];
     if (!stat) return;
 
     const gpuProcess = resourceStats?.gpu?.available
@@ -38,7 +38,7 @@ export function useProcessMetrics(name: string | undefined) {
     if (next.length > MAX_POINTS) next.splice(0, next.length - MAX_POINTS);
     buffer.current = next;
     setSeries(next);
-  }, [resourceStats, name]);
+  }, [resourceStats, id]);
 
   return series;
 }

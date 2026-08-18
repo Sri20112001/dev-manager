@@ -1,6 +1,7 @@
+mod bridge;
 mod scanner;
 
-use scanner::{add_project, LogEntry, Project, RunningProcess, RUNNING_PROCESSES};
+use scanner::{service_ids_below, LogEntry, Project, RunningProcess, RUNNING_PROCESSES};
 use std::collections::HashMap;
 use std::io::BufRead;
 use tauri::{
@@ -88,12 +89,17 @@ fn kill_pid_tree(pid: u32) {
     let _ = command("taskkill", &["/PID", &pid.to_string(), "/T", "/F"]).output();
 }
 
-fn insert_running(app: &tauri::AppHandle, name: &str, pid: u32, port: Option<u16>) {
+fn insert_running(
+    app: &tauri::AppHandle,
+    project_id: &str,
+    pid: u32,
+    port: Option<u16>,
+) {
     let ts = scanner::now_ts();
     {
         let mut running = RUNNING_PROCESSES.lock().unwrap();
         running.insert(
-            name.to_string(),
+            project_id.to_string(),
             RunningProcess {
                 pid,
                 port,
@@ -102,22 +108,23 @@ fn insert_running(app: &tauri::AppHandle, name: &str, pid: u32, port: Option<u16
         );
     }
     scanner::set_running_record(
-        name,
+        project_id,
         scanner::RunningRecord {
             pid,
             port,
             started_at: ts,
+            verified: true,
         },
     );
     let _ = scanner::save_runtime(&get_runtime_path(app));
 }
 
-fn remove_running(app: &tauri::AppHandle, name: &str) {
+fn remove_running(app: &tauri::AppHandle, project_id: &str) {
     {
         let mut running = RUNNING_PROCESSES.lock().unwrap();
-        running.remove(name);
+        running.remove(project_id);
     }
-    scanner::remove_running_record(name);
+    scanner::remove_running_record(project_id);
     let _ = scanner::save_runtime(&get_runtime_path(app));
 }
 
@@ -135,80 +142,62 @@ fn scan_projects() -> Vec<Project> {
     let scan_dirs = scanner::get_scan_directories();
 
     for scan_dir in scan_dirs {
-        if let Ok(entries) = std::fs::read_dir(&scan_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let dir_name = path.file_name().unwrap().to_string_lossy().to_string();
-                if dir_name.starts_with('.') || dir_name == "node_modules" || dir_name == "dev-manager" {
-                    continue;
-                }
-                if scanner::is_path_excluded(&path) {
-                    continue;
-                }
-                let group = dir_name.clone();
-
-                let pkg_path = path.join("package.json");
-                if pkg_path.exists() {
-                    scanner::add_project(&mut projects, &dir_name, &group, &path, &pkg_path);
-                } else if let Some(py) = scanner::detect_python(&path, &dir_name, &group) {
-                    projects.push(py);
-                } else if let Some(go) = scanner::detect_go(&path, &dir_name, &group) {
-                    projects.push(go);
-                } else if let Some(rs) = scanner::detect_rust(&path, &dir_name, &group) {
-                    projects.push(rs);
-                } else {
-                    if let Ok(sub_entries) = std::fs::read_dir(&path) {
-                        for sub in sub_entries.flatten() {
-                            let sub_path = sub.path();
-                            if !sub_path.is_dir() {
-                                continue;
-                            }
-                            let sub_name = sub.file_name().to_string_lossy().to_string();
-                            if sub_name.starts_with('.') || sub_name == "node_modules" {
-                                continue;
-                            }
-                            if scanner::is_path_excluded(&sub_path) {
-                                continue;
-                            }
-                            let sub_pkg = sub_path.join("package.json");
-                            if sub_pkg.exists() {
-                                let full_name = format!("{}/{}", dir_name, sub_name);
-                                add_project(&mut projects, &full_name, &group, &sub_path, &sub_pkg);
-                            } else {
-                                let full_name = format!("{}/{}", dir_name, sub_name);
-                                if let Some(py) = scanner::detect_python(&sub_path, &full_name, &group) {
-                                    projects.push(py);
-                                } else if let Some(go) = scanner::detect_go(&sub_path, &full_name, &group) {
-                                    projects.push(go);
-                                } else if let Some(rs) = scanner::detect_rust(&sub_path, &full_name, &group) {
-                                    projects.push(rs);
-                                }
-                            }
-                        }
-                    }
-                }
+        let group = scan_dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| scan_dir.to_string_lossy().into_owned());
+        let Ok(entries) = std::fs::read_dir(&scan_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
             }
+            if scanner::is_path_excluded(&path) {
+                continue;
+            }
+            let Some(name) = path.file_name().map(|s| s.to_string_lossy().to_string()) else {
+                continue;
+            };
+            if scanner::should_skip_dir(&name) {
+                continue;
+            }
+            projects.append(&mut scanner::scan_tree(&path, &group));
         }
     }
 
     let settings = scanner::current_settings();
     for project in &mut projects {
-        if let Some(ov) = settings.overrides.get(&project.name) {
+        if let Some(ov) = settings.overrides.get(&project.id) {
+            project.has_override = true;
             if let Some(p) = ov.port {
                 project.port = Some(p);
             }
             if let Some(s) = &ov.dev_script {
                 project.dev_script = s.clone();
             }
+            if let Some(c) = &ov.start_command {
+                project.run_command = c.clone();
+            } else if let Some(f) = &ov.entry_file {
+                project.run_command = scanner::resolve_run_command(
+                    &project.runtime,
+                    std::path::Path::new(&project.path),
+                    f,
+                );
+            } else if ov.dev_script.is_some() {
+                project.run_command =
+                    scanner::run_command_for(&project.runtime, &project.dev_script);
+            }
         }
     }
 
     let running = RUNNING_PROCESSES.lock().unwrap();
     for project in &mut projects {
-        if let Some(info) = running.get(&project.name) {
+        if project.kind == "workspace" {
+            continue;
+        }
+        if let Some(info) = running.get(&project.id) {
             project.status = "running".to_string();
             project.pid = Some(info.pid);
             project.uptime_seconds = Some(info.start_time.elapsed().as_secs_f64());
@@ -219,10 +208,10 @@ fn scan_projects() -> Vec<Project> {
     let records = scanner::running_records();
     let now = scanner::now_ts();
     for project in &mut projects {
-        if project.status == "running" {
+        if project.kind == "workspace" || project.status == "running" {
             continue;
         }
-        if let Some(rec) = records.get(&project.name) {
+        if let Some(rec) = records.get(&project.id) {
             if let Some(port) = rec.port {
                 if scanner::is_port_open(port) {
                     project.status = "running".to_string();
@@ -235,9 +224,40 @@ fn scan_projects() -> Vec<Project> {
 
     let history = scanner::run_history_map();
     for project in &mut projects {
-        if let Some(ts) = history.get(&project.name) {
+        if let Some(ts) = history.get(&project.id) {
             project.last_run = Some(*ts);
         }
+    }
+
+    // Workspace status is derived from child services after their own statuses
+    // have been resolved above.
+    let ids_by_id: std::collections::HashMap<String, usize> = projects
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.id.clone(), i))
+        .collect();
+    for i in 0..projects.len() {
+        if projects[i].kind != "workspace" || projects[i].children.is_empty() {
+            continue;
+        }
+        let child_ids = projects[i].children.clone();
+        let mut running_count = 0usize;
+        let mut total = 0usize;
+        for cid in &child_ids {
+            if let Some(&ci) = ids_by_id.get(cid) {
+                total += 1;
+                if projects[ci].status == "running" {
+                    running_count += 1;
+                }
+            }
+        }
+        projects[i].status = if running_count == total {
+            "running".to_string()
+        } else if running_count > 0 {
+            "partial".to_string()
+        } else {
+            "stopped".to_string()
+        };
     }
 
     projects
@@ -245,6 +265,7 @@ fn scan_projects() -> Vec<Project> {
 
 fn spawn_output_monitor(
     app: tauri::AppHandle,
+    id: String,
     name: String,
     mut child: std::process::Child,
     on_exit: Option<Box<dyn FnOnce(&tauri::AppHandle) + Send + 'static>>,
@@ -254,19 +275,15 @@ fn spawn_output_monitor(
 
     let stdout_handle = if let Some(stdout) = stdout {
         let app_clone = app.clone();
+        let id_clone = id.clone();
         let name_clone = name.clone();
         Some(std::thread::spawn(move || {
             let reader = std::io::BufReader::new(stdout);
             for line in reader.lines().flatten() {
                 let line = scanner::strip_ansi(&line);
                 let ts = scanner::now_ts();
-                scanner::append_log(&name_clone, "stdout", &line, ts);
-                let _ = app_clone.emit("process-log", serde_json::json!({
-                    "project": name_clone,
-                    "stream": "stdout",
-                    "message": line,
-                    "timestamp": ts,
-                }));
+                let entry = scanner::append_log(&id_clone, &name_clone, "stdout", &line, ts);
+                let _ = app_clone.emit("process-log", entry);
             }
         }))
     } else {
@@ -275,19 +292,15 @@ fn spawn_output_monitor(
 
     let stderr_handle = if let Some(stderr) = stderr {
         let app_clone = app.clone();
+        let id_clone = id.clone();
         let name_clone = name.clone();
         Some(std::thread::spawn(move || {
             let reader = std::io::BufReader::new(stderr);
             for line in reader.lines().flatten() {
                 let line = scanner::strip_ansi(&line);
                 let ts = scanner::now_ts();
-                scanner::append_log(&name_clone, "stderr", &line, ts);
-                let _ = app_clone.emit("process-log", serde_json::json!({
-                    "project": name_clone,
-                    "stream": "stderr",
-                    "message": line,
-                    "timestamp": ts,
-                }));
+                let entry = scanner::append_log(&id_clone, &name_clone, "stderr", &line, ts);
+                let _ = app_clone.emit("process-log", entry);
             }
         }))
     } else {
@@ -295,6 +308,7 @@ fn spawn_output_monitor(
     };
 
     let app_for_wait = app.clone();
+    let id_for_wait = id.clone();
     let name_for_wait = name.clone();
     std::thread::spawn(move || {
         if let Some(h) = stdout_handle {
@@ -308,19 +322,20 @@ fn spawn_output_monitor(
             f(&app_for_wait);
         }
         let _ = app_for_wait.emit("process-exited", serde_json::json!({
-            "project": name_for_wait,
+            "project_id": id_for_wait,
+            "project_name": name_for_wait,
             "timestamp": scanner::now_ts(),
         }));
     });
 }
 
-fn spawn_process_monitor(app: tauri::AppHandle, name: String, child: std::process::Child) {
+fn spawn_process_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
     let app_clone = app.clone();
-    spawn_output_monitor(app, name.clone(), child, Some(Box::new(move |app| {
+    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |app| {
         let mut running = RUNNING_PROCESSES.lock().unwrap();
-        running.remove(&name);
+        running.remove(&id);
         drop(running);
-        scanner::remove_running_record(&name);
+        scanner::remove_running_record(&id);
         let _ = scanner::save_runtime(&get_runtime_path(app));
         let _ = app_clone.notification()
             .builder()
@@ -330,12 +345,13 @@ fn spawn_process_monitor(app: tauri::AppHandle, name: String, child: std::proces
     })));
 }
 
-fn spawn_install_monitor(app: tauri::AppHandle, name: String, child: std::process::Child) {
+fn spawn_install_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
     let app_clone = app.clone();
     let name_clone = name.clone();
-    spawn_output_monitor(app, name.clone(), child, Some(Box::new(move |_app| {
+    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |_app| {
         let _ = app_clone.emit("install-finished", serde_json::json!({
-            "project": name_clone,
+            "project_id": id,
+            "project_name": name_clone,
             "timestamp": scanner::now_ts(),
         }));
         let _ = app_clone.notification()
@@ -346,16 +362,28 @@ fn spawn_install_monitor(app: tauri::AppHandle, name: String, child: std::proces
     })));
 }
 
-fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String> {
     let projects = scan_projects();
-    let project = projects.iter().find(|p| p.name == name).ok_or("Project not found")?.clone();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?
+        .clone();
+
+    if project.kind == "workspace" {
+        let service_ids = service_ids_below(&projects, id);
+        for service_id in service_ids {
+            let _ = start_project_internal(app.clone(), &service_id);
+        }
+        return Ok(());
+    }
 
     let mut script = project.dev_script.clone();
     let cwd = project.path.clone();
     let mut port = project.port;
 
     let settings = scanner::current_settings();
-    if let Some(ov) = settings.overrides.get(name) {
+    if let Some(ov) = settings.overrides.get(id) {
         if let Some(s) = &ov.dev_script {
             script = s.clone();
         }
@@ -365,7 +393,7 @@ fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), Strin
     }
 
     let mut extra_env: Vec<(String, String)> = Vec::new();
-    if let Some(ov) = settings.overrides.get(name) {
+    if let Some(ov) = settings.overrides.get(id) {
         if let Some(env) = &ov.env {
             extra_env = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         }
@@ -376,13 +404,24 @@ fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), Strin
             if let Some(free) = scanner::get_free_port(p + 1) {
                 port = Some(free);
                 extra_env.push(("PORT".to_string(), free.to_string()));
-                let _ = settings.overrides.get(name);
             }
         }
     }
 
     let mut cmd;
-    if project.runtime == "python" {
+    let ov = settings.overrides.get(id);
+    let custom_command = ov.and_then(|o| o.start_command.clone());
+    let entry_command = ov
+        .and_then(|o| o.entry_file.clone())
+        .map(|f| scanner::resolve_run_command(&project.runtime, std::path::Path::new(&cwd), &f));
+    if let Some(start_cmd) = custom_command.or(entry_command) {
+        cmd = command("cmd", &["/c", start_cmd.as_str()]);
+        if let Some(p) = port {
+            if !extra_env.iter().any(|(k, _)| k == "PORT") {
+                extra_env.push(("PORT".to_string(), p.to_string()));
+            }
+        }
+    } else if project.runtime == "python" {
         let python_prog = find_venv_python(&cwd)
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|| "python".to_string());
@@ -399,10 +438,18 @@ fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), Strin
                 cmd.arg("--port").arg(p.to_string());
             }
         }
+    } else if project.runtime == "tauri" {
+        // Launch the desktop app: `npm run tauri dev` (the `tauri` script).
+        let cmd_str = if script == "tauri" {
+            "npm run tauri dev".to_string()
+        } else {
+            format!("npm run {}", script)
+        };
+        cmd = command("cmd", &["/c", cmd_str.as_str()]);
     } else {
         cmd = command("cmd", &["/c", "npm", "run", &script]);
         if let Some(p) = port {
-            if settings.overrides.get(name).and_then(|o| o.port).is_none() {
+            if settings.overrides.get(id).and_then(|o| o.port).is_none() {
                 cmd.arg("--").arg("--port").arg(p.to_string());
             }
         }
@@ -419,76 +466,132 @@ fn start_project_internal(app: tauri::AppHandle, name: &str) -> Result<(), Strin
         .map_err(|e| format!("Failed to start: {}", e))?;
 
     let pid = child.id();
-    insert_running(&app, name, pid, port);
-    scanner::record_run(name, scanner::now_ts());
+    insert_running(&app, id, pid, port);
+    scanner::record_run(id, scanner::now_ts());
     let _ = scanner::save_history(&get_history_path(&app));
 
     let ts = scanner::now_ts();
     let _ = app.emit("process-started", serde_json::json!({
-        "project": name,
+        "project_id": id,
+        "project_name": project.name,
         "pid": pid,
         "port": port,
         "timestamp": ts,
     }));
 
-    spawn_process_monitor(app, name.to_string(), child);
+    spawn_process_monitor(app, id.to_string(), project.name, child);
 
     Ok(())
 }
 
 #[tauri::command]
-fn start_project(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+fn start_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?;
+    if project.kind == "workspace" {
+        let service_ids = service_ids_below(&projects, &id);
+        for service_id in service_ids {
+            let _ = start_project_internal(app.clone(), &service_id);
+        }
+        return Ok(());
+    }
     {
         let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        if running.contains_key(name) {
+        if running.contains_key(&id) {
             return Ok(());
         }
     }
-    if let Some(rec) = scanner::running_records().get(name) {
+    if let Some(rec) = scanner::running_records().get(&id) {
         if let Some(port) = rec.port {
             if scanner::is_port_open(port) {
                 return Ok(());
             }
         }
     }
-    start_project_internal(app, name)
+    start_project_internal(app, &id)
 }
 
 #[tauri::command]
-fn stop_project(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+fn stop_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?;
+    if project.kind == "workspace" {
+        let service_ids = service_ids_below(&projects, &id);
+        for service_id in service_ids {
+            let _ = stop_project(app.clone(), service_id);
+        }
+        return Ok(());
+    }
     let pid = {
         let mut running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        running.remove(name).map(|p| p.pid)
+        running.remove(&id).map(|p| p.pid)
     };
     let pid = match pid {
         Some(p) => p,
         None => scanner::running_records()
-            .get(name)
+            .get(&id)
             .map(|r| r.pid)
             .ok_or("Project is not running")?,
     };
     kill_pid_tree(pid);
-    remove_running(&app, name);
+    remove_running(&app, &id);
     Ok(())
 }
 
 #[tauri::command]
-fn restart_project(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+fn restart_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?;
+    if project.kind == "workspace" {
+        let service_ids = service_ids_below(&projects, &id);
+        let running_ids: Vec<String> = service_ids
+            .iter()
+            .filter(|sid| RUNNING_PROCESSES.lock().map_err(|e| e.to_string()).map(|r| r.contains_key(*sid)).unwrap_or(false))
+            .cloned()
+            .collect();
+        if running_ids.is_empty() {
+            return Ok(());
+        }
+        for service_id in &running_ids {
+            let _ = stop_project(app.clone(), service_id.clone());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        for service_id in running_ids {
+            let _ = start_project(app.clone(), service_id);
+        }
+        return Ok(());
+    }
     {
         let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        if running.contains_key(name) {
+        if running.contains_key(&id) {
             drop(running);
-            stop_project(app.clone(), name)?;
+            stop_project(app.clone(), id.clone())?;
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     }
-    start_project(app, name)
+    start_project(app, id)
 }
 
 #[tauri::command]
-fn install_deps(app: tauri::AppHandle, name: &str) -> Result<(), String> {
+fn install_deps(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let projects = scan_projects();
-    let project = projects.iter().find(|p| p.name == name).ok_or("Project not found")?.clone();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?
+        .clone();
+    if project.kind == "workspace" {
+        return Err("Workspaces are orchestration containers; install dependencies on the services they contain".to_string());
+    }
 
     let install_cmd = if project.runtime == "python" {
         build_python_install_command(&project.path)
@@ -509,11 +612,12 @@ fn install_deps(app: tauri::AppHandle, name: &str) -> Result<(), String> {
 
     let ts = scanner::now_ts();
     let _ = app.emit("install-started", serde_json::json!({
-        "project": name,
+        "project_id": id,
+        "project_name": project.name,
         "timestamp": ts,
     }));
 
-    spawn_install_monitor(app, name.to_string(), child);
+    spawn_install_monitor(app, id, project.name, child);
     Ok(())
 }
 
@@ -539,15 +643,20 @@ fn stop_all_internal(app: &tauri::AppHandle) {
 fn start_all(app: tauri::AppHandle) -> Result<(), String> {
     let projects = scan_projects();
     for project in projects {
+        if project.kind == "workspace" {
+            continue;
+        }
         if project.status == "stopped" {
-            let running = RUNNING_PROCESSES.lock().unwrap();
-            if !running.contains_key(&project.name) {
-                drop(running);
-                let _ = start_project_internal(app.clone(), &project.name);
+            {
+                let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
+                if running.contains_key(&project.id) {
+                    continue;
+                }
             }
+            let _ = start_project_internal(app.clone(), &project.id);
         }
     }
-    Ok(())
+Ok(())
 }
 
 #[tauri::command]
@@ -557,19 +666,28 @@ fn stop_all(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn check_health(name: String) -> Result<String, String> {
-    let port = {
-        let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        running
-            .get(&name)
-            .and_then(|i| i.port)
-            .or_else(|| scanner::running_records().get(&name).and_then(|r| r.port))
-    };
-    match port {
-        Some(port) if scanner::is_port_open(port) => Ok("ready".to_string()),
-        Some(_) => Ok("starting".to_string()),
-        None => Ok("stopped".to_string()),
+fn check_health(id: String) -> Result<String, String> {
+    let running_info = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?.get(&id).cloned();
+    if let Some(info) = running_info {
+        if let Some(port) = info.port {
+            if scanner::is_port_open(port) {
+                return Ok("ready".to_string());
+            }
+            return Ok("starting".to_string());
+        }
+        return Ok("running".to_string());
     }
+    let rec = scanner::running_records().get(&id).cloned();
+    if let Some(rec) = rec {
+        if let Some(port) = rec.port {
+            if scanner::is_port_open(port) {
+                return Ok("ready".to_string());
+            }
+            return Ok("starting".to_string());
+        }
+        return Ok("stopped".to_string());
+    }
+    Ok("stopped".to_string())
 }
 
 #[tauri::command]
@@ -664,8 +782,8 @@ fn open_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_project_logs(name: String) -> Vec<LogEntry> {
-    scanner::get_logs(&name)
+fn get_project_logs(id: String) -> Vec<LogEntry> {
+    scanner::get_logs(&id)
 }
 
 #[tauri::command]
@@ -900,10 +1018,10 @@ fn get_resource_stats() -> ResourceStats {
         let running = RUNNING_PROCESSES.lock().unwrap();
         running.iter().map(|(k, v)| (k.clone(), v.pid)).collect()
     };
-    for (name, pid) in running {
+    for (id, pid) in running {
         if let Some(proc) = sys.process(sysinfo::Pid::from_u32(pid)) {
             processes.insert(
-                name,
+                id,
                 ProcessStat {
                     pid,
                     cpu: proc.cpu_usage(),
@@ -920,6 +1038,58 @@ fn get_resource_stats() -> ResourceStats {
         processes,
         gpu: GPU_CACHE.lock().unwrap().clone(),
     }
+}
+
+pub(crate) fn runtime_stats_for(id: &str) -> Option<(f32, u64)> {
+    let stats = get_resource_stats();
+    stats.processes.get(id).map(|p| (p.cpu, p.memory))
+}
+
+pub(crate) fn bridge_scan_projects() -> Vec<Project> {
+    scan_projects()
+}
+
+pub(crate) fn bridge_start_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    start_project(app, id)
+}
+
+pub(crate) fn bridge_stop_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    stop_project(app, id)
+}
+
+pub(crate) fn bridge_restart_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    restart_project(app, id)
+}
+
+#[derive(serde::Serialize)]
+struct BridgeStatus {
+    running: bool,
+    enabled: bool,
+    port: Option<u16>,
+    token: Option<String>,
+    app_version: String,
+}
+
+#[tauri::command]
+fn get_bridge_status(app: tauri::AppHandle) -> BridgeStatus {
+    let cfg = bridge::init_config(&app);
+    BridgeStatus {
+        running: bridge::is_running(),
+        enabled: cfg.enabled,
+        port: Some(cfg.port),
+        token: Some(cfg.token),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+#[tauri::command]
+fn regenerate_bridge_token(app: tauri::AppHandle) -> Result<String, String> {
+    bridge::regenerate_token(&app)
+}
+
+#[tauri::command]
+fn set_bridge_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    bridge::set_enabled(&app, enabled)
 }
 
 fn spawn_gpu_sampler() {
@@ -1004,6 +1174,7 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let logs_dir = get_logs_dir_path(&handle);
@@ -1012,12 +1183,26 @@ pub fn run() {
             scanner::load_settings(&get_settings_path(&handle));
             scanner::load_runtime(&get_runtime_path(&handle));
             scanner::load_history(&get_history_path(&handle));
-            let settings = scanner::load_settings(&get_settings_path(&handle));
+            let settings_path = get_settings_path(&handle);
+            let runtime_path = get_runtime_path(&handle);
+            let history_path = get_history_path(&handle);
+
+            let projects = scan_projects();
+            let needs_migration = scanner::current_settings().schema_version < 2;
+            if needs_migration {
+                scanner::migrate_name_to_id(&projects);
+                let _ = scanner::save_settings(&settings_path, &scanner::current_settings());
+                let _ = scanner::save_runtime(&runtime_path);
+                let _ = scanner::save_history(&history_path);
+            }
+
+            let settings = scanner::current_settings();
             spawn_gpu_sampler();
-            for name in &settings.auto_start {
-                let _ = start_project_internal(handle.clone(), name);
+            for id in &settings.auto_start {
+                let _ = start_project_internal(handle.clone(), id);
             }
             let _ = build_tray(app);
+            bridge::start(handle.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1042,6 +1227,9 @@ pub fn run() {
             set_autostart,
             is_autostart_enabled,
             get_resource_stats,
+            get_bridge_status,
+            regenerate_bridge_token,
+            set_bridge_enabled,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

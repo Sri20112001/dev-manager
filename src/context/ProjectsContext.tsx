@@ -8,10 +8,10 @@ interface ProjectsState {
   health: Record<string, HealthStatus>;
   resourceStats: ResourceStats | null;
   loadProjects: () => Promise<void>;
-  startProject: (name: string) => Promise<boolean>;
-  stopProject: (name: string) => Promise<boolean>;
-  restartProject: (name: string) => Promise<boolean>;
-  installDeps: (name: string) => Promise<boolean>;
+  startProject: (id: string) => Promise<boolean>;
+  stopProject: (id: string) => Promise<boolean>;
+  restartProject: (id: string) => Promise<boolean>;
+  installDeps: (id: string) => Promise<boolean>;
   startAll: () => Promise<boolean>;
   stopAll: () => Promise<boolean>;
 }
@@ -33,10 +33,10 @@ export const useProjectsStore = create<ProjectsState>((set) => ({
     }
   },
 
-  startProject: async (name: string) => {
+  startProject: async (id: string) => {
     try {
-      await invoke("start_project", { name });
-      set((s) => ({ health: { ...s.health, [name]: "starting" } }));
+      await invoke("start_project", { id });
+      set((s) => ({ health: { ...s.health, [id]: "starting" } }));
       return true;
     } catch (e) {
       console.error("Failed to start project:", e);
@@ -44,10 +44,10 @@ export const useProjectsStore = create<ProjectsState>((set) => ({
     }
   },
 
-  stopProject: async (name: string) => {
+  stopProject: async (id: string) => {
     try {
-      await invoke("stop_project", { name });
-      set((s) => ({ health: { ...s.health, [name]: "stopped" } }));
+      await invoke("stop_project", { id });
+      set((s) => ({ health: { ...s.health, [id]: "stopped" } }));
       return true;
     } catch (e) {
       console.error("Failed to stop project:", e);
@@ -55,10 +55,10 @@ export const useProjectsStore = create<ProjectsState>((set) => ({
     }
   },
 
-  restartProject: async (name: string) => {
+  restartProject: async (id: string) => {
     try {
-      await invoke("restart_project", { name });
-      set((s) => ({ health: { ...s.health, [name]: "starting" } }));
+      await invoke("restart_project", { id });
+      set((s) => ({ health: { ...s.health, [id]: "starting" } }));
       return true;
     } catch (e) {
       console.error("Failed to restart project:", e);
@@ -66,9 +66,9 @@ export const useProjectsStore = create<ProjectsState>((set) => ({
     }
   },
 
-  installDeps: async (name: string) => {
+  installDeps: async (id: string) => {
     try {
-      await invoke("install_deps", { name });
+      await invoke("install_deps", { id });
       return true;
     } catch (e) {
       console.error("Failed to install deps:", e);

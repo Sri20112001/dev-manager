@@ -14,8 +14,8 @@ export default function Home() {
   const { projects, loading, resourceStats } = useProjects();
 
   const total = projects.length;
-  const running = projects.filter((p) => p.status === "running");
-  const stopped = projects.filter((p) => p.status !== "running");
+  const running = projects.filter((p) => p.kind === "service" && p.status === "running");
+  const stopped = projects.filter((p) => p.kind === "service" && p.status !== "running");
   const previouslyRun = stopped
     .filter((p) => p.last_run != null)
     .sort((a, b) => (b.last_run ?? 0) - (a.last_run ?? 0));

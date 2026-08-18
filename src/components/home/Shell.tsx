@@ -1,7 +1,7 @@
 import TitleBar from "../ui/TitleBar";
 import Sidebar from "../ui/Sidebar";
 
-import Dashboard from "../../pages/Dashboard";
+import Project from "../../pages/Project";
 import ProjectDetail from "../../pages/ProjectDetail";
 import Logs from "../../pages/Logs";
 import Settings from "../../pages/Settings";
@@ -28,7 +28,7 @@ const Shell = () => {
   }, []);
 
   const running = projects.filter((p) => p.status === "running");
-  const runningKey = running.map((p) => p.name).join("|");
+  const runningKey = running.map((p) => p.id).join("|");
   const margin = sidebarOpen ? "ml-60" : "ml-16";
 
   useEffect(() => {
@@ -65,15 +65,15 @@ const Shell = () => {
       useProjectsStore.setState({ health: {} });
       return;
     }
-    const names = runningKey.split("|");
+    const ids = runningKey.split("|");
     const check = async () => {
       const next: Record<string, HealthStatus> = {};
       await Promise.all(
-        names.map(async (name) => {
+        ids.map(async (id) => {
           try {
-            next[name] = (await invoke<string>("check_health", { name })) as HealthStatus;
+            next[id] = (await invoke<string>("check_health", { id })) as HealthStatus;
           } catch {
-            next[name] = "starting";
+            next[id] = "starting";
           }
         })
       );
@@ -131,8 +131,8 @@ const Shell = () => {
       >
         <Routes>
           <Route path="/" element={<Home />} />
-          <Route path="/project" element={<Dashboard />} />
-          <Route path="/project/:name" element={<ProjectDetail />} />
+          <Route path="/project" element={<Project />} />
+          <Route path="/project/:id" element={<ProjectDetail />} />
           <Route path="/logs" element={<Logs />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>

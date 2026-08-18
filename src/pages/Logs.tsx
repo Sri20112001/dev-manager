@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import type { LogEntry } from "../types";
+import { formatLogTime, logLevelClass } from "../utils/logs";
 
 export default function Logs() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -33,8 +34,8 @@ export default function Logs() {
     }
   }, [logs, follow]);
 
-  const filtered = filter === "all" ? logs : logs.filter((l) => l.project === filter);
-  const projects = [...new Set(logs.map((l) => l.project))];
+  const filtered = filter === "all" ? logs : logs.filter((l) => l.project_id === filter);
+  const projects = [...new Map(logs.map((l) => [l.project_id, l.project_name ?? l.project_id])).entries()];
 
   return (
     <div className="flex flex-col h-full">
@@ -47,8 +48,8 @@ export default function Logs() {
             className="bg-surface-container-low border border-outline-variant rounded-lg px-md py-sm text-on-surface font-body-sm"
           >
             <option value="all">All Projects</option>
-            {projects.map((p) => (
-              <option key={p} value={p}>{p}</option>
+            {projects.map(([id, name]) => (
+              <option key={id} value={id}>{name}</option>
             ))}
           </select>
           <button
@@ -85,11 +86,18 @@ export default function Logs() {
           {filtered.length === 0 ? (
             <p className="text-zinc-500">[Dev Manager] Waiting for process output...</p>
           ) : (
-            filtered.map((log, i) => (
-              <div key={i} className={`py-[1px] ${log.stream === "stderr" ? "text-error" : "text-on-surface-variant"}`}>
+            filtered.map((log) => (
+              <div
+                key={log.id}
+                className={`py-[1px] whitespace-pre-wrap break-words ${
+                  log.stream === "stderr" ? "text-error" : "text-on-surface-variant"
+                }`}
+              >
+                <span className="text-zinc-600 mr-3 select-none">{formatLogTime(log.timestamp)}</span>
                 {log.message.trim() !== "" ? (
                   <>
-                    <span className="text-zinc-500">[{log.project}]</span> {log.message}
+                    <span className="text-zinc-500">[{log.project_name ?? log.project_id}]</span>{" "}
+                    <span className={logLevelClass(log.level)}>{log.message}</span>
                   </>
                 ) : (
                   " "

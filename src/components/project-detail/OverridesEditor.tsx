@@ -1,12 +1,15 @@
 import type { ProjectOverride } from "../../types";
 import Button from "../ui/Button";
-import { SlidersHorizontal, Save, X } from "../ui/icons";
+import { open } from "@tauri-apps/plugin-dialog";
+import { SlidersHorizontal, Save, X, FolderOpen } from "../ui/icons";
 
 interface OverridesEditorProps {
   override: ProjectOverride;
   defaultScript: string;
   availableScripts: string[];
   defaultPort: number | null;
+  projectPath: string;
+  runtime?: string;
   dirty: boolean;
   onOverrideChange: (next: ProjectOverride) => void;
   onSave: () => void;
@@ -23,6 +26,8 @@ export default function OverridesEditor({
   defaultScript,
   availableScripts,
   defaultPort,
+  projectPath,
+  runtime,
   dirty,
   onOverrideChange,
   onSave,
@@ -32,6 +37,56 @@ export default function OverridesEditor({
   const envEntries = Object.entries(override.env ?? {});
   const selectedScript = override.dev_script ?? defaultScript;
   const portValue = override.port ?? defaultPort ?? "";
+
+  const filePlaceholder =
+    runtime === "python"
+      ? "web.py, server.py, app/main.py"
+      : runtime === "go"
+        ? "main.go"
+        : runtime === "rust"
+          ? "src/main.rs, src/bin/server.rs"
+          : "web.js, server.js, index.ts";
+
+  const toRelative = (abs: string, root: string) => {
+    const sep = root.includes("\\") ? "\\" : "/";
+    const normalizedRoot = root.endsWith(sep) ? root : root + sep;
+    if (abs.startsWith(normalizedRoot)) return abs.slice(normalizedRoot.length);
+    return abs.split(/[\\/]/).pop() ?? abs;
+  };
+
+  const handleBrowseFile = async () => {
+    try {
+      const filters =
+        runtime === "python"
+          ? [{ name: "Python", extensions: ["py"] }]
+          : runtime === "go"
+            ? [{ name: "Go", extensions: ["go"] }]
+            : runtime === "rust"
+              ? [{ name: "Rust", extensions: ["rs"] }]
+              : [
+                  {
+                    name: "JavaScript / TypeScript",
+                    extensions: ["js", "mjs", "cjs", "ts", "mts", "cts"],
+                  },
+                ];
+      const selected = await open({
+        directory: false,
+        multiple: false,
+        title: "Select entry file",
+        defaultPath: projectPath,
+        filters,
+      });
+      if (selected && typeof selected === "string") {
+        onOverrideChange({
+          ...override,
+          entry_file: toRelative(selected, projectPath),
+          start_command: undefined,
+        });
+      }
+    } catch (err) {
+      console.error("Failed to pick entry file:", err);
+    }
+  };
 
   // Environment variable handlers
   const handleAddEnv = () => {
@@ -132,6 +187,59 @@ export default function OverridesEditor({
             placeholder="Auto"
             className={inputClass}
           />
+        </div>
+
+        <div className="flex flex-col gap-1.5 sm:col-span-2">
+          <label htmlFor="entry-file-input" className={labelClass}>
+            Entry File
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              id="entry-file-input"
+              type="text"
+              value={override.entry_file ?? ""}
+              onChange={(e) =>
+                onOverrideChange({
+                  ...override,
+                  entry_file: e.target.value || undefined,
+                  start_command: undefined,
+                })
+              }
+              placeholder={filePlaceholder}
+              className={`flex-1 ${inputClass}`}
+            />
+            <Button variant="outline" icon={FolderOpen} onClick={handleBrowseFile}>
+              Browse
+            </Button>
+          </div>
+          <span className="font-body-sm text-on-surface-variant text-[11px]">
+            Pick the file to launch (e.g. web.js, web.py). The run command is built
+            automatically for the project runtime.
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-1.5 sm:col-span-2">
+          <label htmlFor="start-command-input" className={labelClass}>
+            Custom Run Command
+          </label>
+          <input
+            id="start-command-input"
+            type="text"
+            value={override.start_command ?? ""}
+            onChange={(e) =>
+              onOverrideChange({
+                ...override,
+                start_command: e.target.value || undefined,
+                entry_file: undefined,
+              })
+            }
+            placeholder={`e.g. node web.js, python web.py (default: npm run ${defaultScript})`}
+            className={inputClass}
+          />
+          <span className="font-body-sm text-on-surface-variant text-[11px]">
+            Overrides how the project is launched. If set, it takes precedence over the
+            entry file. Leave both empty to use the detected script.
+          </span>
         </div>
       </div>
 

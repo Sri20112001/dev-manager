@@ -16,6 +16,12 @@ export function formatMemory(memory: number) {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(0)} MB`;
 }
 
+export function compactMemory(bytes: number) {
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 1) return `${gb.toFixed(1)}G`;
+  return `${(bytes / 1024 ** 2).toFixed(0)}M`;
+}
+
 export function formatRelativeTime(timestamp: number) {
   const diffMs = Date.now() - timestamp * 1000;
   if (diffMs < 0) return "just now";

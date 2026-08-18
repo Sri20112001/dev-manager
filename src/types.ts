@@ -7,27 +7,43 @@ export interface Component {
   port?: number | null;
 }
 
+export type ProjectKind = "workspace" | "service";
+export type ServiceType = "web_server" | "process" | "desktop" | "workspace";
+export type ProjectStatus = "running" | "partial" | "stopped";
+
 export interface Project {
+  id: string;
   name: string;
   path: string;
   group: string;
+  kind: ProjectKind;
+  service_type: ServiceType;
+  parent_id: string | null;
+  children: string[];
   dev_script: string;
+  run_command: string;
   available_scripts: string[];
   port: number | null;
   framework: string;
-  status: "running" | "stopped";
+  status: ProjectStatus;
   pid: number | null;
   uptime_seconds: number | null;
   runtime: string;
   last_run: number | null;
+  has_override: boolean;
   components: Component[];
 }
 
-export type HealthStatus = "stopped" | "starting" | "ready";
+export type HealthStatus = "stopped" | "starting" | "ready" | "running";
+
+export type LogLevel = "debug" | "info" | "success" | "warn" | "error";
 
 export interface LogEntry {
-  project: string;
+  id: string;
+  project_id: string;
+  project_name?: string;
   stream: "stdout" | "stderr";
+  level: LogLevel;
   message: string;
   timestamp: number;
 }
@@ -36,6 +52,8 @@ export interface ProjectOverride {
   dev_script?: string;
   port?: number;
   env?: Record<string, string>;
+  entry_file?: string;
+  start_command?: string;
 }
 
 export interface AppSettings {
@@ -46,6 +64,7 @@ export interface AppSettings {
   theme: string;
   accent?: string;
   exclude_directories: string[];
+  schema_version?: number;
 }
 
 export interface ProcessStat {
@@ -76,4 +95,12 @@ export interface ResourceStats {
   used_memory: number;
   processes: Record<string, ProcessStat>;
   gpu?: GpuStats;
+}
+
+export interface BridgeStatus {
+  running: boolean;
+  enabled: boolean;
+  port: number | null;
+  token: string | null;
+  app_version: string;
 }

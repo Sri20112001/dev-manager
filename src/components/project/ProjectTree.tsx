@@ -1,21 +1,26 @@
 import { useMemo, useState } from "react";
 import type { Project, HealthStatus } from "../../types";
 import type { SortKey } from "../ui/searchOptions";
+import { useProjectsStore } from "../../context/ProjectsContext";
 import GroupHeader from "./GroupHeader";
 import ProjectRow from "./ProjectRow";
+import WorkspaceNode, { TreeHandlers } from "./WorkspaceNode";
 
 interface ProjectTreeProps {
   projects: Project[];
   health?: Record<string, HealthStatus>;
   sortKey?: SortKey;
   sortDir?: "asc" | "desc";
-  onStart: (name: string) => Promise<void>;
-  onStop: (name: string) => Promise<void>;
-  onRestart: (name: string) => Promise<void>;
-  onInstallDeps: (name: string) => Promise<void>;
+  onStart: (id: string) => Promise<void>;
+  onStop: (id: string) => Promise<void>;
+  onRestart: (id: string) => Promise<void>;
+  onInstallDeps: (id: string) => Promise<void>;
+  onSetEntryFile: (id: string) => Promise<void>;
   onStartGroup: (group: string) => Promise<void>;
   onStopGroup: (group: string) => Promise<void>;
 }
+
+const isActiveStatus = (p: Project) => p.status === "running" || p.status === "partial";
 
 function groupValue(key: SortKey, group: string, items: Project[]): string | number {
   switch (key) {
@@ -30,13 +35,28 @@ function groupValue(key: SortKey, group: string, items: Project[]): string | num
       return ports.length ? Math.min(...ports) : Number.POSITIVE_INFINITY;
     }
     case "status":
-      return items.some((p) => p.status === "running") ? "running" : "stopped";
+      return items.some(isActiveStatus) ? "running" : "stopped";
   }
 }
 
 function compareValues(a: string | number, b: string | number): number {
   if (typeof a === "number" && typeof b === "number") return a - b;
   return String(a).localeCompare(String(b));
+}
+
+function itemValue(key: SortKey, p: Project): string | number {
+  switch (key) {
+    case "group":
+      return p.group;
+    case "name":
+      return p.name;
+    case "framework":
+      return p.framework;
+    case "port":
+      return p.port ?? Number.POSITIVE_INFINITY;
+    case "status":
+      return isActiveStatus(p) ? "running" : "stopped";
+  }
 }
 
 export default function ProjectTree({
@@ -48,10 +68,14 @@ export default function ProjectTree({
   onStop,
   onRestart,
   onInstallDeps,
+  onSetEntryFile,
   onStartGroup,
   onStopGroup,
 }: ProjectTreeProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const resourceStats = useProjectsStore((s) => s.resourceStats);
+
+  const byId = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
   const groups = useMemo(() => {
     const map = new Map<string, Project[]>();
@@ -59,11 +83,17 @@ export default function ProjectTree({
       if (!map.has(p.group)) map.set(p.group, []);
       map.get(p.group)!.push(p);
     }
+    const dir = sortDir === "asc" ? 1 : -1;
     const entries = [...map.entries()];
     if (sortKey) {
-      const dir = sortDir === "asc" ? 1 : -1;
+      for (const [, items] of entries) {
+        items.sort((a, b) => compareValues(itemValue(sortKey, a), itemValue(sortKey, b)) * dir);
+      }
       entries.sort((a, b) => compareValues(groupValue(sortKey, a[0], a[1]), groupValue(sortKey, b[0], b[1])) * dir);
     } else {
+      for (const [, items] of entries) {
+        items.sort((a, b) => a.name.localeCompare(b.name));
+      }
       entries.sort((a, b) => a[0].localeCompare(b[0]));
     }
     return entries;
@@ -72,39 +102,62 @@ export default function ProjectTree({
   const isOpen = (group: string) => expanded[group] ?? true;
   const toggle = (group: string) => setExpanded((e) => ({ ...e, [group]: !(e[group] ?? true) }));
 
+  const handlers: TreeHandlers = { onStart, onStop, onRestart, onInstallDeps, onSetEntryFile };
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-lg">
       {groups.map(([group, items]) => {
-        const running = items.filter((p) => p.status === "running").length;
+        const active = items.filter(isActiveStatus).length;
         const open = isOpen(group);
+        const roots = items.filter(
+          (p) => p.parent_id == null || !items.some((x) => x.id === p.parent_id)
+        );
         return (
-          <div key={group} className="bg-surface-container-low border border-outline-variant rounded-xl overflow-hidden">
+          <div key={group} className="mb-lg">
             <GroupHeader
               group={group}
               open={open}
-              running={running}
+              running={active}
               total={items.length}
               onToggle={() => toggle(group)}
               onStartGroup={onStartGroup}
               onStopGroup={onStopGroup}
             />
             {open && (
-              <ul className="py-1">
-                {items.map((p) => (
-                  <ProjectRow
-                    key={p.name}
-                    project={p}
-                    health={health[p.name]}
-                    onStart={onStart}
-                    onStop={onStop}
-                    onRestart={onRestart}
-                    onInstallDeps={onInstallDeps}
-                  />
-                ))}
+              <div className="space-y-4 ml-1 pl-4 border-l border-outline-variant">
+                {roots.map((root) => {
+                  if (root.kind === "workspace") {
+                    return (
+                      <WorkspaceNode
+                        key={root.id}
+                        project={root}
+                        projectsById={byId}
+                        health={health}
+                        resourceStats={resourceStats}
+                        handlers={handlers}
+                      />
+                    );
+                  }
+                  const s = resourceStats?.processes?.[root.id];
+                  return (
+                    <ProjectRow
+                      key={root.id}
+                      project={root}
+                      health={health[root.id]}
+                      cpu={s?.cpu}
+                      mem={s?.memory}
+                      onStart={onStart}
+                      onStop={onStop}
+                      onRestart={onRestart}
+                      onInstallDeps={onInstallDeps}
+                      onSetEntryFile={onSetEntryFile}
+                    />
+                  );
+                })}
                 {items.length === 0 && (
-                  <li className="px-lg py-3 text-on-surface-variant font-body-sm text-body-sm">No projects</li>
+                  <div className="px-md py-3 text-on-surface-variant font-body-sm text-body-sm">No projects</div>
                 )}
-              </ul>
+              </div>
             )}
           </div>
         );

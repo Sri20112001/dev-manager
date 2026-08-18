@@ -47,9 +47,9 @@ export default function LogPanel() {
           <p className="text-zinc-500">[Dev Manager] Ready. Waiting for activity...</p>
         ) : (
           logs.map((log, i) => (
-            <div key={i} className={`py-[1px] ${log.stream === "stderr" ? "text-red-400" : ""}`}>
+            <div key={log.id ?? i} className={`py-[1px] ${log.stream === "stderr" ? "text-red-400" : ""}`}>
               {log.message.trim() !== "" ? (
-              <span className="text-zinc-500">[{log.project}]</span>
+              <span className="text-zinc-500">[{log.project_name ?? log.project_id}]</span>
             ) : (
               ""
             )}{" "}

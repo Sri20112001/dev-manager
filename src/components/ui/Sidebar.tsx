@@ -127,7 +127,7 @@ export default function Sidebar({
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {running.map((p) => (
                   <div
-                    key={p.name}
+                    key={p.id}
                     className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-tertiary-container/15 border border-tertiary/20"
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-tertiary status-pulse shrink-0" />

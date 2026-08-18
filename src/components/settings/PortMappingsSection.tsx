@@ -1,26 +1,28 @@
 import { useState } from "react";
 import type { AppSettings } from "../../types";
+import type { SettingsUpdateFn } from "../../hooks/useSettingsEditor";
+import { useProjects } from "../../context/ProjectsContext";
 import SettingsSection from "./SettingsSection";
 import SettingsButton from "./SettingsButton";
 import ListItem from "./ListItem";
 import TextField from "./TextField";
 import EmptyHint from "./EmptyHint";
-import { useProjects } from "../../context/ProjectsContext";
-import { Router } from "../ui/icons";
+import { Router, Plus } from "../ui/icons";
 
 interface PortMappingsSectionProps {
   settings: AppSettings;
-  setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
+  update: SettingsUpdateFn;
 }
 
-export default function PortMappingsSection({ settings, setSettings }: PortMappingsSectionProps) {
+export default function PortMappingsSection({ settings, update }: PortMappingsSectionProps) {
   const { projects } = useProjects();
   const [newKey, setNewKey] = useState("");
   const [newPort, setNewPort] = useState("");
 
-  const projectNames = [...projects]
-    .map((p) => p.name)
-    .sort((a, b) => a.localeCompare(b));
+  const projectOptions = [...projects]
+    .filter((p) => p.kind === "service" && p.service_type === "web_server")
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const projectsById = new Map(projects.map((p) => [p.id, p]));
 
   const selectClass =
     "bg-surface-container-lowest border border-outline-variant rounded-lg px-md py-sm text-on-surface placeholder-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all font-code-sm";
@@ -29,37 +31,54 @@ export default function PortMappingsSection({ settings, setSettings }: PortMappi
     if (!newKey || !newPort) return;
     const port = parseInt(newPort, 10);
     if (isNaN(port) || port < 1 || port > 65535) return;
-    setSettings((s) => ({ ...s, port_mappings: { ...s.port_mappings, [newKey]: port } }));
+    update((s) => ({ ...s, port_mappings: { ...s.port_mappings, [newKey]: port } }));
     setNewKey("");
     setNewPort("");
   };
 
   const removeMapping = (key: string) => {
-    const { [key]: _, ...rest } = settings.port_mappings;
-    setSettings((s) => ({ ...s, port_mappings: rest }));
+    update((s) => {
+      const { [key]: _, ...rest } = s.port_mappings;
+      return { ...s, port_mappings: rest };
+    });
   };
+
+  const entries = Object.entries(settings.port_mappings);
 
   return (
     <SettingsSection
       icon={Router}
       iconTone="text-tertiary"
-      title="Static Port Overrides"
-      description="Assign hardcoded ports to projects instead of auto-detection."
+      title="Runtime Overrides"
+      description="Force a fixed port for a project instead of auto-detection."
     >
-      {Object.entries(settings.port_mappings).length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-xs">
-          {Object.entries(settings.port_mappings).map(([key, port]) => (
-            <ListItem key={key} onRemove={() => removeMapping(key)}>
-              <span className="font-body-md font-medium text-on-surface truncate">{key}</span>
-              <span className="bg-primary-container/30 text-primary px-2 py-0.5 rounded font-code-sm text-code-sm font-semibold ml-auto">
-                :{port}
-              </span>
-            </ListItem>
-          ))}
-        </div>
-      ) : (
-        <EmptyHint>No port overrides set.</EmptyHint>
-      )}
+      <div className="flex flex-col gap-xs">
+        {entries.length > 0 ? (
+          entries.map(([id, port]) => {
+            const project = projectsById.get(id);
+            const running = project?.status === "running";
+            return (
+              <ListItem key={id} onRemove={() => removeMapping(id)}>
+                <div className="flex items-center gap-sm min-w-0 flex-1">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${running ? "bg-tertiary status-pulse" : "bg-outline"}`}
+                    title={running ? "running" : "stopped"}
+                  />
+                  <span className="font-body-md font-medium text-on-surface truncate">{project?.name ?? id}</span>
+                  <span className="bg-primary-container/30 text-primary px-2 py-0.5 rounded font-code-sm text-code-sm font-semibold ml-auto shrink-0">
+                    :{port}
+                  </span>
+                  <span className="font-label-caps text-label-caps uppercase shrink-0 hidden sm:inline">
+                    {running ? "active" : "stopped"}
+                  </span>
+                </div>
+              </ListItem>
+            );
+          })
+        ) : (
+          <EmptyHint>No port overrides set. Projects fall back to detected or default ports.</EmptyHint>
+        )}
+      </div>
 
       <div className="flex flex-col sm:flex-row gap-xs pt-xs">
         <select
@@ -70,14 +89,25 @@ export default function PortMappingsSection({ settings, setSettings }: PortMappi
           <option value="" disabled>
             Select a project…
           </option>
-          {projectNames.map((name) => (
-            <option key={name} value={name}>
-              {name}
+          {projectOptions.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
             </option>
           ))}
         </select>
-        <TextField value={newPort} onChange={setNewPort} onEnter={addMapping} placeholder="Port" type="number" min={1} max={65535} className="w-full sm:w-28" />
-        <SettingsButton onClick={addMapping} disabled={!newKey || !newPort}>Add Mapping</SettingsButton>
+        <TextField
+          value={newPort}
+          onChange={setNewPort}
+          onEnter={addMapping}
+          placeholder="Port"
+          type="number"
+          min={1}
+          max={65535}
+          className="w-full sm:w-28"
+        />
+        <SettingsButton icon={Plus} onClick={addMapping} disabled={!newKey || !newPort}>
+          Add Override
+        </SettingsButton>
       </div>
     </SettingsSection>
   );
