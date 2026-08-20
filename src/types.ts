@@ -65,6 +65,12 @@ export interface AppSettings {
   accent?: string;
   exclude_directories: string[];
   schema_version?: number;
+  muted_notifications?: string[];
+  notes?: Record<string, string>;
+  scan_depth?: number;
+  auto_start_groups?: string[];
+  quick_commands?: Record<string, string[]>;
+  sequences?: Record<string, string[]>;
 }
 
 export interface ProcessStat {

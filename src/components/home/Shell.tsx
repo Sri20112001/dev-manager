@@ -8,9 +8,11 @@ import Settings from "../../pages/Settings";
 import Home from "../../pages/Home";
 import { useProjects, useProjectsStore } from "../../context/ProjectsContext";
 import { useTheme, useThemeStore } from "../../context/ThemeContext";
+import { useWindowState } from "../../hooks/useWindowState";
+import { useToast } from "../ui/Toast";
 import SplashScreen from "../ui/SplashScreen";
 import { Route, Routes, useNavigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { HealthStatus, ResourceStats } from "../../types";
@@ -18,9 +20,36 @@ import type { HealthStatus, ResourceStats } from "../../types";
 const Shell = () => {
   const { projects, loading, loadProjects } = useProjects();
   const { toggleTheme } = useTheme();
+  const { toast } = useToast();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [minSplashDone, setMinSplashDone] = useState(false);
+
+  useWindowState();
+
+  const alertThrottle = useRef<Record<string, number>>({});
+
+  const checkForAlerts = useCallback(
+    (stats: ResourceStats) => {
+      const projects = useProjectsStore.getState().projects;
+      const names = new Map(projects.map((p) => [p.id, p.name]));
+      const now = Date.now();
+      for (const [id, stat] of Object.entries(stats.processes)) {
+        if (!names.has(id)) continue;
+        const highCpu = stat.cpu > 90;
+        const highMem = stats.total_memory > 0 && stat.memory > stats.total_memory * 0.3;
+        if (!highCpu && !highMem) continue;
+        const last = alertThrottle.current[id] ?? 0;
+        if (now - last < 60000) continue;
+        alertThrottle.current[id] = now;
+        const parts: string[] = [];
+        if (highCpu) parts.push(`CPU ${stat.cpu.toFixed(0)}%`);
+        if (highMem) parts.push(`mem ${(stat.memory / 1024 / 1024).toFixed(0)}MB`);
+        toast("info", `${names.get(id)} is using high resources (${parts.join(", ")})`);
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
     const t = setTimeout(() => setMinSplashDone(true), 900);
@@ -37,13 +66,26 @@ const Shell = () => {
 
     let active = true;
     const unlistenStarted = listen("process-started", loadProjects);
-    const unlistenExited = listen("process-exited", loadProjects);
+    const unlistenExited = listen("process-exited", (event) => {
+      const payload = event.payload as { project_name?: string; exit_code?: number };
+      const code = payload.exit_code;
+      if (code != null && code !== 0) {
+        toast(
+          "error",
+          `${payload.project_name ?? "A project"} crashed with exit code ${code}`
+        );
+      }
+      loadProjects();
+    });
     const unlistenSettings = listen("settings-changed", loadProjects);
 
     const pollStats = async () => {
       try {
         const stats = await invoke<ResourceStats>("get_resource_stats");
-        if (active) useProjectsStore.setState({ resourceStats: stats });
+        if (active) {
+          useProjectsStore.setState({ resourceStats: stats });
+          checkForAlerts(stats);
+        }
       } catch (e) {
         console.error("Failed to load resource stats:", e);
       }
@@ -58,7 +100,7 @@ const Shell = () => {
       unlistenExited.then((fn) => fn());
       unlistenSettings.then((fn) => fn());
     };
-  }, [loadProjects]);
+  }, [loadProjects, toast, checkForAlerts]);
 
   useEffect(() => {
     if (!runningKey) {

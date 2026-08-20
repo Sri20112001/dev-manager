@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LogEntry } from "../../types";
 import { useToast } from "../ui/Toast";
-import { Terminal, Hourglass, Power, AlertTriangle } from "../ui/icons";
+import { Terminal, Hourglass, Power, AlertTriangle, Search, X, Regex } from "../ui/icons";
 import { formatLogTime, logLevelClass, formatBytes } from "../../utils/logs";
 
 const MAX_LOG_BUFFER = 500;
@@ -46,14 +46,43 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
   const pinned = useRef(true);
   const errorPointer = useRef(0);
   const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
+  const [regex, setRegex] = useState(false);
   const [jumpHighlight, setJumpHighlight] = useState<string | null>(null);
+
+  const searchError = useMemo(() => {
+    if (!search || !regex) return null;
+    try {
+      new RegExp(search);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "Invalid regex";
+    }
+  }, [search, regex]);
+
+  const searchRe = useMemo(() => {
+    if (!search) return null;
+    if (!regex) return null;
+    try {
+      return new RegExp(search);
+    } catch {
+      return null;
+    }
+  }, [search, regex]);
 
   const visible = useMemo(() => {
     let out = logs.slice(-MAX_LOG_BUFFER);
     if (filter === "errors") out = out.filter((l) => l.level === "error");
     else if (filter !== "all") out = out.filter((l) => l.stream === filter);
+    if (search) {
+      const q = search.toLowerCase();
+      out = out.filter((l) => {
+        if (regex) return searchRe?.test(l.message) ?? true;
+        return l.message.toLowerCase().includes(q);
+      });
+    }
     return out;
-  }, [logs, filter]);
+  }, [logs, filter, search, regex, searchRe]);
 
   const errorIds = useMemo(
     () => logs.filter((l) => l.level === "error").map((l) => l.id),
@@ -102,7 +131,9 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
         ? isRunning
           ? "Listening for dynamic log outputs..."
           : "Engine offline. Spin up the server to read logs."
-        : "No log lines match the active filter."
+        : searchError
+          ? `Invalid regex: ${searchError}`
+          : "No log lines match the active filter."
       : null;
 
   return (
@@ -129,13 +160,44 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={handleCopy}
-            disabled={visible.length === 0}
-            className="px-2 py-1 text-[11px] font-code-sm rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 transition-all"
-          >
-            Copy
-          </button>
+        <div className="relative">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-600 w-3.5 h-3.5 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={regex ? "Regex filter..." : "Filter lines..."}
+            className={`pl-7 pr-7 py-1 text-[11px] font-code-sm rounded-md bg-zinc-900 border focus:outline-none transition-all ${
+              searchError
+                ? "border-red-500/60 text-red-300"
+                : "border-zinc-700 text-zinc-200 focus:border-cyan-500/60"
+            } placeholder:text-zinc-600`}
+          />
+          {search && (
+            <button
+              onClick={() => setSearch("")}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+        <button
+          onClick={() => setRegex((r) => !r)}
+          title="Toggle regex mode"
+          className={`px-2 py-1 text-[11px] font-code-sm rounded transition-all ${
+            regex ? "text-cyan-300 bg-cyan-500/10 border border-cyan-500/30" : "text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800"
+          }`}
+        >
+          <Regex className="w-3.5 h-3.5" />
+        </button>
+        <button
+          onClick={handleCopy}
+          disabled={visible.length === 0}
+          className="px-2 py-1 text-[11px] font-code-sm rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 transition-all"
+        >
+          Copy
+        </button>
           <button
             onClick={onToggleFollow}
             title={follow ? "Auto-scroll on" : "Auto-scroll off"}

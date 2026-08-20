@@ -5,7 +5,7 @@ import { useProjects } from "../../context/ProjectsContext";
 import SettingsSection from "./SettingsSection";
 import SettingsButton from "./SettingsButton";
 import EmptyHint from "./EmptyHint";
-import { Power, Plus, X } from "../ui/icons";
+import { Power, Plus, X, Layers } from "../ui/icons";
 
 interface AutoStartSectionProps {
   settings: AppSettings;
@@ -39,6 +39,18 @@ export default function AutoStartSection({ settings, update }: AutoStartSectionP
     if (!p) return "unknown project";
     if (p.service_type === "web_server" && p.port) return `:${p.port} · ${p.framework}`;
     return p.framework !== "unknown" ? p.framework : "background process";
+  };
+
+  const groups = [...new Set(projects.filter((p) => p.kind === "service").map((p) => p.group))].sort();
+
+  const toggleGroup = (group: string) => {
+    update((s) => {
+      const groups = s.auto_start_groups ?? [];
+      const next = groups.includes(group)
+        ? groups.filter((g) => g !== group)
+        : [...groups, group];
+      return { ...s, auto_start_groups: next };
+    });
   };
 
   return (
@@ -101,6 +113,38 @@ export default function AutoStartSection({ settings, update }: AutoStartSectionP
           Add Service
         </SettingsButton>
       </div>
+
+      {groups.length > 0 && (
+        <div className="pt-md mt-md border-t border-outline-variant/30">
+          <div className="flex items-center gap-2 mb-xs text-on-surface-variant font-label-caps text-label-caps uppercase tracking-widest">
+            <Layers className="w-3.5 h-3.5" />
+            Start by group
+          </div>
+          <div className="flex flex-wrap gap-xs">
+            {groups.map((group) => {
+              const enabled = (settings.auto_start_groups ?? []).includes(group);
+              const count = projects.filter((p) => p.group === group && p.kind === "service").length;
+              return (
+                <button
+                  key={group}
+                  onClick={() => toggleGroup(group)}
+                  className={`flex items-center gap-2 px-md py-1.5 rounded-xl border font-body-sm transition-all ${
+                    enabled
+                      ? "bg-tertiary-container/20 border-tertiary/40 text-tertiary"
+                      : "bg-surface-container-lowest border-outline-variant/40 text-on-surface-variant hover:border-outline-variant/70"
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${enabled ? "bg-tertiary status-pulse" : "bg-outline"}`}
+                  />
+                  <span className="font-medium">{group}</span>
+                  <span className="font-code-sm text-[10px] opacity-70">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </SettingsSection>
   );
 }

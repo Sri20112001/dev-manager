@@ -1,6 +1,6 @@
 import type { LucideIcon } from "../ui/icons";
 
-export type SettingsTab = "scanning" | "ports" | "autostart" | "appearance" | "companion";
+export type SettingsTab = "scanning" | "ports" | "autostart" | "sequences" | "appearance" | "companion";
 
 export interface SettingsNavItem {
   id: SettingsTab;

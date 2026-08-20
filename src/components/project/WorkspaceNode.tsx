@@ -20,6 +20,7 @@ interface WorkspaceNodeProps {
   health?: Record<string, HealthStatus>;
   depth?: number;
   resourceStats?: ResourceStats | null;
+  busyPorts?: Map<number, string>;
   handlers: TreeHandlers;
 }
 
@@ -32,6 +33,7 @@ export default function WorkspaceNode({
   health = {},
   depth = 0,
   resourceStats = null,
+  busyPorts = new Map(),
   handlers,
 }: WorkspaceNodeProps) {
   const navigate = useNavigate();
@@ -151,11 +153,13 @@ export default function WorkspaceNode({
             health={health}
             depth={depth + 1}
             resourceStats={resourceStats}
+            busyPorts={busyPorts}
             handlers={handlers}
           />
         ))}
         {children.map((child) => {
           const s = resourceStats?.processes?.[child.id];
+          const conflict = child.status !== "running" && child.port != null && busyPorts.has(child.port);
           return (
             <ProjectRow
               key={child.id}
@@ -164,6 +168,7 @@ export default function WorkspaceNode({
               depth={depth + 1}
               cpu={s?.cpu}
               mem={s?.memory}
+              conflict={conflict}
               onStart={handlers.onStart}
               onStop={handlers.onStop}
               onRestart={handlers.onRestart}

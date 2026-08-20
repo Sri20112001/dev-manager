@@ -22,6 +22,17 @@ interface ProjectTreeProps {
 
 const isActiveStatus = (p: Project) => p.status === "running" || p.status === "partial";
 
+function buildBusyPorts(projects: Project[]): Map<number, string> {
+  const busy = new Map<number, string>();
+  for (const p of projects) {
+    if (p.status === "running" && p.port != null) busy.set(p.port, p.name);
+  }
+  return busy;
+}
+
+const hasConflict = (p: Project, busy: Map<number, string>) =>
+  p.status !== "running" && p.port != null && busy.has(p.port);
+
 function groupValue(key: SortKey, group: string, items: Project[]): string | number {
   switch (key) {
     case "group":
@@ -74,6 +85,8 @@ export default function ProjectTree({
 }: ProjectTreeProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const resourceStats = useProjectsStore((s) => s.resourceStats);
+
+  const busyPorts = useMemo(() => buildBusyPorts(projects), [projects]);
 
   const byId = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
@@ -134,6 +147,7 @@ export default function ProjectTree({
                         projectsById={byId}
                         health={health}
                         resourceStats={resourceStats}
+                        busyPorts={busyPorts}
                         handlers={handlers}
                       />
                     );
@@ -146,6 +160,7 @@ export default function ProjectTree({
                       health={health[root.id]}
                       cpu={s?.cpu}
                       mem={s?.memory}
+                      conflict={hasConflict(root, busyPorts)}
                       onStart={onStart}
                       onStop={onStop}
                       onRestart={onRestart}

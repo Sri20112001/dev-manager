@@ -2,19 +2,21 @@ import type { Project } from "../../types";
 import Button from "../ui/Button";
 import Badge from "../ui/Badge";
 import { formatUptime } from "../../utils/format";
-import { ArrowLeft, Rocket, RefreshCw, Square, ExternalLink, Play, Download } from "../ui/icons";
+import { ArrowLeft, Rocket, RefreshCw, Square, ExternalLink, Play, Download, Bell, BellOff } from "../ui/icons";
 
 interface ProjectDetailHeaderProps {
   project: Project;
   isRunning: boolean;
   installing: boolean;
   autoStart: boolean;
+  notify: boolean;
   onBack: () => void;
   onStart: () => void;
   onStop: () => void;
   onRestart: () => void;
   onInstallDeps: () => void;
   onToggleAutoStart: () => void;
+  onToggleNotify: () => void;
   onLaunch: () => void;
 }
 
@@ -23,12 +25,14 @@ export default function ProjectDetailHeader({
   isRunning,
   installing,
   autoStart,
+  notify,
   onBack,
   onStart,
   onStop,
   onRestart,
   onInstallDeps,
   onToggleAutoStart,
+  onToggleNotify,
   onLaunch,
 }: ProjectDetailHeaderProps) {
   return (
@@ -80,6 +84,15 @@ export default function ProjectDetailHeader({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-end sm:self-center">
+            <Button
+              variant="ghost"
+              icon={notify ? Bell : BellOff}
+              onClick={onToggleNotify}
+              title={notify ? "Notifications on" : "Notifications muted"}
+              className={notify ? "text-tertiary" : "text-on-surface-variant"}
+            >
+              {notify ? "Notify On" : "Muted"}
+            </Button>
             <Button
               variant="ghost"
               icon={Rocket}

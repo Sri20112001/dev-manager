@@ -8,7 +8,7 @@ import SettingsSection from "./SettingsSection";
 import SettingsButton from "./SettingsButton";
 import TextField from "./TextField";
 import EmptyHint from "./EmptyHint";
-import { FolderOpen, Folder, CheckSquare, Square, Loader2, X, ChevronRight, ChevronDown, Database } from "../ui/icons";
+import { FolderOpen, Folder, CheckSquare, Square, Loader2, X, ChevronRight, ChevronDown, Database, Layers } from "../ui/icons";
 
 interface ScanningSectionProps {
   settings: AppSettings;
@@ -121,6 +121,32 @@ export default function ScanningSection({ settings, update }: ScanningSectionPro
       description="Where DevDock looks for projects. Folders can be excluded per location."
       right={summary}
     >
+      <div className="flex items-center justify-between gap-md pb-xs border-b border-outline-variant/30 mb-md">
+        <div className="flex items-center gap-2 text-on-surface-variant font-body-sm">
+          <Layers className="w-4 h-4" />
+          Scan depth
+        </div>
+        <div className="flex items-center gap-1">
+          {[1, 2, 3, 4].map((d) => (
+            <button
+              key={d}
+              onClick={() => update((s) => ({ ...s, scan_depth: d }))}
+              className={`px-2.5 py-1 text-xs font-code-sm rounded-md transition-all ${
+                (settings.scan_depth ?? 1) === d
+                  ? "bg-primary text-on-primary font-semibold"
+                  : "bg-surface-container-high text-on-surface-variant hover:text-on-surface"
+              }`}
+              title={`Scan ${d} level${d > 1 ? "s" : ""} deep`}
+            >
+              {d}
+            </button>
+          ))}
+          <span className="ml-1 text-[11px] text-on-surface-variant/70">
+            {settings.scan_depth && settings.scan_depth > 4 ? `+${settings.scan_depth - 4} levels` : "level(s)"}
+          </span>
+        </div>
+      </div>
+
       {settings.scan_directories.length > 0 ? (
         <div className="flex flex-col gap-xs">
           {settings.scan_directories.map((root) => {

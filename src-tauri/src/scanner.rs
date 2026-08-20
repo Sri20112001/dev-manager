@@ -128,7 +128,60 @@ lazy_static::lazy_static! {
     pub static ref RUNNING_RECORDS: Mutex<HashMap<String, RunningRecord>> = Mutex::new(HashMap::new());
     pub static ref LOGS_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
     pub static ref RUN_HISTORY: Mutex<HashMap<String, f64>> = Mutex::new(HashMap::new());
+    pub static ref RUN_SESSIONS: Mutex<HashMap<String, Vec<(f64, f64)>>> = Mutex::new(HashMap::new());
     pub static ref LOG_SEQ: AtomicU64 = AtomicU64::new(0);
+}
+
+pub fn record_session_start(project_id: &str, ts: f64) {
+    let mut sessions = RUN_SESSIONS.lock().unwrap();
+    let list = sessions.entry(project_id.to_string()).or_default();
+    if let Some(last) = list.last_mut() {
+        if last.1 == 0.0 {
+            return;
+        }
+    }
+    list.push((ts, 0.0));
+}
+
+pub fn record_session_end(project_id: &str, ts: f64) {
+    let mut sessions = RUN_SESSIONS.lock().unwrap();
+    if let Some(list) = sessions.get_mut(project_id) {
+        if let Some(last) = list.last_mut() {
+            if last.1 == 0.0 {
+                last.1 = ts;
+            }
+        }
+        if list.len() > 50 {
+            let drop_count = list.len() - 50;
+            list.drain(0..drop_count);
+        }
+    }
+}
+
+pub fn project_sessions(project_id: &str) -> Vec<(f64, f64)> {
+    RUN_SESSIONS
+        .lock()
+        .unwrap()
+        .get(project_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub fn load_sessions(path: &PathBuf) {
+    if let Ok(content) = std::fs::read_to_string(path) {
+        if let Ok(map) = serde_json::from_str::<HashMap<String, Vec<(f64, f64)>>>(&content) {
+            *RUN_SESSIONS.lock().unwrap() = map;
+        }
+    }
+}
+
+pub fn save_sessions(path: &PathBuf) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let map = RUN_SESSIONS.lock().unwrap().clone();
+    let content = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+    std::fs::write(path, &content).map_err(|e| e.to_string())
 }
 
 const MAX_LOG_BUFFER: usize = 500;
@@ -401,6 +454,24 @@ pub struct AppSettings {
     pub accent: String,
     #[serde(default)]
     pub exclude_directories: Vec<String>,
+    /// Project ids whose exit/install notifications are muted.
+    #[serde(default)]
+    pub muted_notifications: Vec<String>,
+    /// Project id → free-text note.
+    #[serde(default)]
+    pub notes: HashMap<String, String>,
+    /// Scan depth below each root dir (0 = only roots, 1 = one level, ...).
+    #[serde(default)]
+    pub scan_depth: u32,
+    /// Group names started on app launch.
+    #[serde(default)]
+    pub auto_start_groups: Vec<String>,
+    /// Project id → pinned quick commands (each executed via `cmd /c`).
+    #[serde(default)]
+    pub quick_commands: HashMap<String, Vec<String>>,
+    /// Named run sequences: name → ordered list of project ids to start together.
+    #[serde(default)]
+    pub sequences: HashMap<String, Vec<String>>,
     /// 1 = legacy name-keyed data, 2 = id-keyed (current). Missing key on
     /// read falls back to 1 so old settings.json triggers the v1->v2 migration.
     #[serde(default = "legacy_schema_version")]
@@ -422,6 +493,12 @@ impl Default for AppSettings {
             accent: "cyan".to_string(),
             exclude_directories: Vec::new(),
             schema_version: 2,
+            muted_notifications: Vec::new(),
+            notes: HashMap::new(),
+            scan_depth: 1,
+            auto_start_groups: Vec::new(),
+            quick_commands: HashMap::new(),
+            sequences: HashMap::new(),
         }
     }
 }
@@ -1456,12 +1533,12 @@ const MAX_SCAN_DEPTH: u32 = 12;
 /// Recursively scan `dir` and return every node (workspaces and services)
 /// discovered underneath it, including `dir` itself when it is a project or
 /// workspace. A directory becomes a workspace when it has runnable descendants.
-fn scan_dir_recursive(dir: &std::path::Path, group: &str, depth: u32) -> Vec<Project> {
+fn scan_dir_recursive(dir: &std::path::Path, group: &str, depth: u32, max_depth: u32) -> Vec<Project> {
     let dir_id = project_id_from_path(dir);
     let mut out: Vec<Project> = Vec::new();
     let mut child_node_ids: Vec<String> = Vec::new();
 
-    if depth < MAX_SCAN_DEPTH {
+    if depth < max_depth {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return out;
         };
@@ -1479,7 +1556,7 @@ fn scan_dir_recursive(dir: &std::path::Path, group: &str, depth: u32) -> Vec<Pro
             if is_path_excluded(&path) {
                 continue;
             }
-            let mut sub = scan_dir_recursive(&path, group, depth + 1);
+            let mut sub = scan_dir_recursive(&path, group, depth + 1, max_depth);
             let sub_dir_id = project_id_from_path(&path);
             if let Some(pos) = sub.iter().position(|p| p.id == sub_dir_id) {
                 sub[pos].parent_id = Some(dir_id.clone());
@@ -1489,7 +1566,7 @@ fn scan_dir_recursive(dir: &std::path::Path, group: &str, depth: u32) -> Vec<Pro
         }
     }
 
-    let runnable = if depth < MAX_SCAN_DEPTH {
+    let runnable = if depth < max_depth {
         detect_runnable(dir, group)
     } else {
         None
@@ -1517,7 +1594,8 @@ fn scan_dir_recursive(dir: &std::path::Path, group: &str, depth: u32) -> Vec<Pro
 /// Entry point for recursive discovery of one subtree under a scan root.
 /// The returned top-level node (if any) has `parent_id == None`.
 pub fn scan_tree(root: &std::path::Path, group: &str) -> Vec<Project> {
-    scan_dir_recursive(root, group, 0)
+    let depth = current_settings().scan_depth.min(MAX_SCAN_DEPTH);
+    scan_dir_recursive(root, group, 0, depth + 1)
 }
 
 /// Collect the ids of every runnable service below `workspace_id` (recursively,

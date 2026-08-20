@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "../../context/ThemeContext";
 import SettingsSection from "./SettingsSection";
 import SettingsButton from "./SettingsButton";
-import { Palette, SlidersHorizontal, FolderArchive, Moon, Sun, Check } from "../ui/icons";
+import { Palette, SlidersHorizontal, FolderArchive, Moon, Sun, Check, Activity, Cpu } from "../ui/icons";
 
 export const ACCENTS = [
   { id: "cyan", label: "Cyan", swatch: "#06b6d4" },
@@ -79,6 +79,8 @@ export default function AppearanceSection({ autostart, onToggleAutostart, onErro
               })}
             </div>
           </div>
+
+          <AccentPreview />
         </div>
       </SettingsSection>
 
@@ -122,5 +124,69 @@ export default function AppearanceSection({ autostart, onToggleAutostart, onErro
         </div>
       </SettingsSection>
     </>
+  );
+}
+
+function AccentPreview() {
+  const { theme } = useTheme();
+  const dark = theme === "dark";
+  const bg = dark ? "#101014" : "#ffffff";
+  const border = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)";
+  const text = dark ? "#e4e4e7" : "#18181b";
+  const muted = dark ? "#71717a" : "#71717a";
+
+  return (
+    <div className="border-t border-outline-variant/30 pt-md">
+      <p className="font-body-sm text-on-surface-variant mb-2">Preview</p>
+      <div
+        className="relative overflow-hidden rounded-xl border p-4 flex flex-col gap-3"
+        style={{ backgroundColor: bg, borderColor: border }}
+      >
+        <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-primary/20 blur-3xl" />
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span
+              className="flex h-6 w-6 items-center justify-center rounded-md"
+              style={{ backgroundColor: "var(--primary)", color: "#fff" }}
+            >
+              <Activity className="w-3.5 h-3.5" />
+            </span>
+            <span className="text-xs font-semibold" style={{ color: text }}>
+              DevDock
+            </span>
+          </div>
+          <span
+            className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+            style={{ backgroundColor: "var(--primary)", color: "#fff" }}
+          >
+            Primary
+          </span>
+        </div>
+        <div className="flex gap-2">
+          {[70, 45, 90, 30, 60, 80, 50, 75, 40, 65].map((h, i) => (
+            <div
+              key={i}
+              className="flex-1 rounded-t-sm"
+              style={{
+                height: `${h * 0.3 + 10}px`,
+                background: `color-mix(in srgb, var(--primary) ${h}%, transparent)`,
+              }}
+            />
+          ))}
+        </div>
+        <div className="flex items-center justify-between">
+          <span
+            className="flex items-center gap-1.5 text-[10px] font-code-sm px-2 py-1 rounded-md"
+            style={{ backgroundColor: "color-mix(in srgb, var(--primary) 12%, transparent)", color: "var(--primary)" }}
+          >
+            <Cpu className="w-3 h-3" />
+            CPU 42%
+          </span>
+          <span className="text-[10px]" style={{ color: muted }}>
+            {dark ? "Dark mode" : "Light mode"}
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }

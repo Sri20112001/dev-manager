@@ -12,6 +12,7 @@ import {
   FileText,
   SlidersHorizontal,
   Terminal,
+  AlertTriangle,
 } from "../ui/icons";
 
 interface ProjectRowProps {
@@ -20,6 +21,7 @@ interface ProjectRowProps {
   depth?: number;
   cpu?: number;
   mem?: number;
+  conflict?: boolean;
   onStart: (id: string) => Promise<void>;
   onStop: (id: string) => Promise<void>;
   onRestart: (id: string) => Promise<void>;
@@ -33,6 +35,7 @@ const ProjectRow = memo(function ProjectRow({
   depth = 0,
   cpu,
   mem,
+  conflict,
   onStart,
   onStop,
   onRestart,
@@ -92,6 +95,15 @@ const ProjectRow = memo(function ProjectRow({
       ) : project.pid ? (
         <span className="font-code-sm text-[12px] text-on-surface-variant shrink-0">PID {project.pid}</span>
       ) : null}
+      {conflict && (
+        <span
+          title="Port already in use by another project"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 ml-2 rounded border border-error/40 bg-error/10 text-error font-label-caps text-[10px] uppercase font-bold shrink-0"
+        >
+          <AlertTriangle className="w-3 h-3" />
+          conflict
+        </span>
+      )}
       <div className="ml-auto flex items-center gap-6 font-code-sm text-[12px] text-on-surface-variant shrink-0">
         <span className="w-16 text-right">{cpu != null ? `C:${cpu.toFixed(0)}%` : "-"}</span>
         <span className="w-16 text-right">{mem != null ? `M:${compactMemory(mem)}` : "-"}</span>

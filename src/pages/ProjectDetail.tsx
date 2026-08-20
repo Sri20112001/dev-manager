@@ -9,8 +9,12 @@ import DeploymentInfo from "../components/project-detail/DeploymentInfo";
 import OverridesEditor from "../components/project-detail/OverridesEditor";
 import LogConsole from "../components/project-detail/LogConsole";
 import ResourceChart from "../components/project-detail/ResourceChart";
+import UptimeHistory from "../components/project-detail/UptimeHistory";
+import WebPreview from "../components/project-detail/WebPreview";
 import WorkspaceDetail from "../components/project-detail/WorkspaceDetail";
+import NotesAndQuickCommands from "../components/project-detail/NotesAndQuickCommands";
 import { useProcessMetrics } from "../hooks/useProcessMetrics";
+import { useProjectSessions } from "../hooks/useProjectSessions";
 import { Loader2 } from "../components/ui/icons";
 
 export default function ProjectDetail() {
@@ -21,6 +25,7 @@ export default function ProjectDetail() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [follow, setFollow] = useState(true);
   const [autoStart, setAutoStart] = useState(false);
+  const [notify, setNotify] = useState(true);
   const [installing, setInstalling] = useState(false);
   const [override, setOverride] = useState<ProjectOverride>({});
   const [overrideDirty, setOverrideDirty] = useState(false);
@@ -51,6 +56,7 @@ export default function ProjectDetail() {
     try {
       const settings = await invoke<AppSettings>("get_settings");
       setAutoStart(settings.auto_start.includes(id));
+      setNotify(!(settings.muted_notifications ?? []).includes(id));
       setOverride(settings.overrides[id] ?? {});
     } catch (err) {
       console.error("Failed to load settings", err);
@@ -107,6 +113,7 @@ export default function ProjectDetail() {
   }, [id]);
 
   const metrics = useProcessMetrics(id);
+  const sessions = useProjectSessions(id);
 
   if (!project) {
     return (
@@ -237,6 +244,23 @@ export default function ProjectDetail() {
     }
   };
 
+  const toggleNotify = async () => {
+    try {
+      const settings = await invoke<AppSettings>("get_settings");
+      const muted = settings.muted_notifications ?? [];
+      const next = notify
+        ? [...muted.filter((n) => n !== project.id), project.id]
+        : muted.filter((n) => n !== project.id);
+      await invoke("save_settings", {
+        settings: { ...settings, muted_notifications: next },
+      });
+      setNotify(!notify);
+      toast(notify ? "info" : "success", notify ? "Notifications muted" : "Notifications on");
+    } catch (err) {
+      toast("error", "Failed to update notifications");
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
       <ProjectDetailHeader
@@ -244,17 +268,24 @@ export default function ProjectDetail() {
         isRunning={isRunning}
         installing={installing}
         autoStart={autoStart}
+        notify={notify}
         onBack={() => navigate(-1)}
         onStart={handleStart}
         onStop={handleStop}
         onRestart={handleRestart}
         onInstallDeps={handleInstallDeps}
         onToggleAutoStart={toggleAutoStart}
+        onToggleNotify={toggleNotify}
         onLaunch={launchLocal}
       />
 
       <div className="flex flex-col gap-4 flex-1 min-h-0">
         <ResourceChart series={metrics} />
+        <UptimeHistory sessions={sessions} />
+
+        {isRunning && project.service_type === "web_server" && project.port && (
+          <WebPreview projectId={project.id} port={project.port} name={project.name} />
+        )}
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
           <DeploymentInfo
@@ -276,6 +307,8 @@ export default function ProjectDetail() {
             onSave={saveOverride}
           />
         </div>
+
+        <NotesAndQuickCommands projectId={project.id} projectName={project.name} />
 
         <LogConsole
           logs={logs}

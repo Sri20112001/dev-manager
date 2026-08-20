@@ -37,6 +37,12 @@ fn get_history_path(app: &tauri::AppHandle) -> std::path::PathBuf {
     path
 }
 
+fn get_sessions_path(app: &tauri::AppHandle) -> std::path::PathBuf {
+    let mut path = app.path().app_data_dir().unwrap_or_default();
+    path.push("sessions.json");
+    path
+}
+
 fn command(program: &str, args: &[&str]) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
     cmd.args(args);
@@ -268,7 +274,7 @@ fn spawn_output_monitor(
     id: String,
     name: String,
     mut child: std::process::Child,
-    on_exit: Option<Box<dyn FnOnce(&tauri::AppHandle) + Send + 'static>>,
+    on_exit: Option<Box<dyn FnOnce(&tauri::AppHandle, i32) + Send + 'static>>,
 ) {
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -317,13 +323,17 @@ fn spawn_output_monitor(
         if let Some(h) = stderr_handle {
             let _ = h.join();
         }
-        let _ = child.wait();
+        let exit_code = child
+            .wait()
+            .map(|s| s.code().unwrap_or(-1))
+            .unwrap_or(-1);
         if let Some(f) = on_exit {
-            f(&app_for_wait);
+            f(&app_for_wait, exit_code);
         }
         let _ = app_for_wait.emit("process-exited", serde_json::json!({
             "project_id": id_for_wait,
             "project_name": name_for_wait,
+            "exit_code": exit_code,
             "timestamp": scanner::now_ts(),
         }));
     });
@@ -331,34 +341,50 @@ fn spawn_output_monitor(
 
 fn spawn_process_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
     let app_clone = app.clone();
-    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |app| {
+    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |app, exit_code| {
         let mut running = RUNNING_PROCESSES.lock().unwrap();
         running.remove(&id);
         drop(running);
         scanner::remove_running_record(&id);
         let _ = scanner::save_runtime(&get_runtime_path(app));
-        let _ = app_clone.notification()
-            .builder()
-            .title("Project stopped")
-            .body(format!("{} has exited", name))
-            .show();
+        scanner::record_session_end(&id, scanner::now_ts());
+        let _ = scanner::save_sessions(&get_sessions_path(app));
+        let muted = {
+            let settings = scanner::current_settings();
+            settings.muted_notifications.contains(&id)
+        };
+        if !muted {
+            let body = if exit_code == 0 {
+                format!("{} has exited", name)
+            } else {
+                format!("{} crashed with exit code {}", name, exit_code)
+            };
+            let _ = app_clone.notification()
+                .builder()
+                .title("Project stopped")
+                .body(body)
+                .show();
+        }
     })));
 }
 
 fn spawn_install_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
     let app_clone = app.clone();
     let name_clone = name.clone();
-    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |_app| {
+    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |_app, _exit| {
         let _ = app_clone.emit("install-finished", serde_json::json!({
             "project_id": id,
             "project_name": name_clone,
             "timestamp": scanner::now_ts(),
         }));
-        let _ = app_clone.notification()
-            .builder()
-            .title("Install finished")
-            .body(format!("Dependencies installed for {}", name_clone))
-            .show();
+        let muted = scanner::current_settings().muted_notifications.contains(&id);
+        if !muted {
+            let _ = app_clone.notification()
+                .builder()
+                .title("Install finished")
+                .body(format!("Dependencies installed for {}", name_clone))
+                .show();
+        }
     })));
 }
 
@@ -468,7 +494,9 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
     let pid = child.id();
     insert_running(&app, id, pid, port);
     scanner::record_run(id, scanner::now_ts());
+    scanner::record_session_start(id, scanner::now_ts());
     let _ = scanner::save_history(&get_history_path(&app));
+    let _ = scanner::save_sessions(&get_sessions_path(&app));
 
     let ts = scanner::now_ts();
     let _ = app.emit("process-started", serde_json::json!({
@@ -615,6 +643,251 @@ fn install_deps(app: tauri::AppHandle, id: String) -> Result<(), String> {
         "project_id": id,
         "project_name": project.name,
         "timestamp": ts,
+    }));
+
+    spawn_install_monitor(app, id, project.name, child);
+    Ok(())
+}
+
+/// Check whether a project's dependencies appear to be installed, based on
+/// runtime-specific markers (node_modules, venv, target dir, go.sum).
+#[tauri::command]
+fn get_dependency_status(id: String) -> Result<serde_json::Value, String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?
+        .clone();
+    if project.kind == "workspace" {
+        return Ok(serde_json::json!({
+            "runtime": "workspace",
+            "installed": true,
+            "marker": null,
+            "detail": "Workspace orchestration container",
+        }));
+    }
+
+    let path = std::path::Path::new(&project.path);
+    let (installed, marker, detail) = match project.runtime.as_str() {
+        "node" => {
+            let lock = path.join("package-lock.json");
+            let node_modules = path.join("node_modules");
+            if node_modules.is_dir() {
+                (true, "node_modules", "Dependencies installed")
+            } else if lock.exists() {
+                (false, "package-lock.json", "lockfile present, node_modules missing")
+            } else {
+                (false, "", "no node_modules found")
+            }
+        }
+        "python" => {
+            let venv = ["venv", ".venv"].iter().find(|d| path.join(d).is_dir());
+            match venv {
+                Some(v) => (true, *v, "Virtual environment found"),
+                None => (false, "", "no venv found"),
+            }
+        }
+        "rust" => {
+            let target = path.join("target");
+            if target.is_dir() {
+                (true, "target", "Build output present")
+            } else {
+                (false, "", "no target dir (run cargo build)")
+            }
+        }
+        "go" => {
+            let sum = path.join("go.sum");
+            if sum.exists() {
+                (true, "go.sum", "Module dependencies resolved")
+            } else {
+                (false, "", "no go.sum (run go mod tidy)")
+            }
+        }
+        _ => (false, "", "unknown runtime"),
+    };
+
+    Ok(serde_json::json!({
+        "runtime": project.runtime,
+        "installed": installed,
+        "marker": marker,
+        "detail": detail,
+    }))
+}
+
+/// Return recent run sessions (start, end epoch-ms pairs) for a project,
+/// used to render an uptime history strip/chart.
+#[tauri::command]
+fn get_project_sessions(id: String) -> Vec<serde_json::Value> {
+    let now = scanner::now_ts();
+    scanner::project_sessions(&id)
+        .into_iter()
+        .map(|(start, end)| {
+            let duration = if end > 0.0 { end - start } else { now - start };
+            let ended = if end > 0.0 { serde_json::Value::from(end) } else { serde_json::Value::Null };
+            serde_json::json!({
+                "started_at": start,
+                "ended_at": ended,
+                "duration": duration,
+                "active": end == 0.0,
+            })
+        })
+        .collect()
+}
+
+/// Start every project in a named sequence, in order (short delay between
+/// starts to avoid port races).
+#[tauri::command]
+fn run_sequence(app: tauri::AppHandle, name: String) -> Result<(), String> {
+    let settings = scanner::current_settings();
+    let ids = settings
+        .sequences
+        .get(&name)
+        .cloned()
+        .ok_or("Sequence not found")?;
+    if ids.is_empty() {
+        return Err("Sequence is empty".to_string());
+    }
+    let projects = scan_projects();
+    let by_id: HashMap<String, Project> = projects.iter().map(|p| (p.id.clone(), p.clone())).collect();
+    for id in ids {
+        if let Some(p) = by_id.get(&id) {
+            if p.kind == "workspace" {
+                let service_ids = service_ids_below(&projects, &id);
+                for sid in service_ids {
+                    let _ = start_project_internal(app.clone(), &sid);
+                }
+            } else {
+                let _ = start_project_internal(app.clone(), &id);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let _ = app.emit("sequence-started", serde_json::json!({ "name": name }));
+    Ok(())
+}
+
+/// Produce an `.env`-style export of a project's resolved environment
+/// (override env vars plus PORT). Returns the file contents as a string so
+/// the frontend can copy or save it.
+#[tauri::command]
+fn export_env(id: String) -> Result<String, String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?;
+    let settings = scanner::current_settings();
+    let override_data = settings.overrides.get(&id);
+    let mut lines = Vec::new();
+    if let Some(ov) = override_data {
+        if let Some(env) = &ov.env {
+            let mut keys: Vec<&String> = env.keys().collect();
+            keys.sort();
+            for k in keys {
+                if let Some(v) = env.get(k) {
+                    lines.push(format!("{}={}", k, v));
+                }
+            }
+        }
+    }
+    if let Some(port) = project.port {
+        lines.push(format!("PORT={}", port));
+    }
+    if !project.run_command.is_empty() {
+        lines.push(format!("# run: {}", project.run_command));
+    }
+    if lines.is_empty() {
+        lines.push("# No environment variables configured for this project.".to_string());
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+/// Detect Docker-related files (Dockerfile / docker-compose.yml) in a project.
+#[tauri::command]
+fn get_docker_status(id: String) -> Result<serde_json::Value, String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?;
+    let path = std::path::Path::new(&project.path);
+    let compose = ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
+        .iter()
+        .find(|f| path.join(f).is_file());
+    let dockerfile = path.join("Dockerfile").is_file();
+    Ok(serde_json::json!({
+        "has_dockerfile": dockerfile,
+        "compose_file": compose.map(|c| c.to_string()),
+    }))
+}
+
+/// Launch an arbitrary npm-style script (e.g. `build`, `test`) in a project
+/// and stream its output to the log console. Does not mark the project as
+/// "running" (it is a one-off task, not a dev server).
+#[tauri::command]
+fn run_script(app: tauri::AppHandle, id: String, script: String) -> Result<(), String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?
+        .clone();
+    if project.kind == "workspace" {
+        return Err("Workspaces are orchestration containers; run scripts on the services they contain".to_string());
+    }
+    if script.trim().is_empty() {
+        return Err("Script name is empty".to_string());
+    }
+
+    let run_cmd = format!("npm run {}", script);
+    let child = command("cmd", &["/c", &run_cmd])
+        .current_dir(&project.path)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to run script: {}", e))?;
+
+    let _ = app.emit("script-started", serde_json::json!({
+        "project_id": id,
+        "project_name": project.name,
+        "script": script,
+        "timestamp": scanner::now_ts(),
+    }));
+
+    spawn_install_monitor(app, id, project.name, child);
+    Ok(())
+}
+
+/// Run a pinned quick command for a project (`settings.quick_commands[id]`),
+/// streaming output to the log console. One-off task, not a tracked server.
+#[tauri::command]
+fn run_quick_command(app: tauri::AppHandle, id: String, command_str: String) -> Result<(), String> {
+    let projects = scan_projects();
+    let project = projects
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Project not found")?
+        .clone();
+    if project.kind == "workspace" {
+        return Err("Workspaces are orchestration containers".to_string());
+    }
+    if command_str.trim().is_empty() {
+        return Err("Command is empty".to_string());
+    }
+
+    let child = command("cmd", &["/c", &command_str])
+        .current_dir(&project.path)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to run command: {}", e))?;
+
+    let _ = app.emit("script-started", serde_json::json!({
+        "project_id": id,
+        "project_name": project.name,
+        "command": command_str,
+        "timestamp": scanner::now_ts(),
     }));
 
     spawn_install_monitor(app, id, project.name, child);
@@ -1183,6 +1456,7 @@ pub fn run() {
             scanner::load_settings(&get_settings_path(&handle));
             scanner::load_runtime(&get_runtime_path(&handle));
             scanner::load_history(&get_history_path(&handle));
+            scanner::load_sessions(&get_sessions_path(&handle));
             let settings_path = get_settings_path(&handle);
             let runtime_path = get_runtime_path(&handle);
             let history_path = get_history_path(&handle);
@@ -1200,6 +1474,16 @@ pub fn run() {
             spawn_gpu_sampler();
             for id in &settings.auto_start {
                 let _ = start_project_internal(handle.clone(), id);
+            }
+            for group in &settings.auto_start_groups {
+                let group_projects: Vec<String> = projects
+                    .iter()
+                    .filter(|p| p.group == *group && p.kind == "service")
+                    .map(|p| p.id.clone())
+                    .collect();
+                for id in group_projects {
+                    let _ = start_project_internal(handle.clone(), &id);
+                }
             }
             let _ = build_tray(app);
             bridge::start(handle.clone());
@@ -1230,6 +1514,13 @@ pub fn run() {
             get_bridge_status,
             regenerate_bridge_token,
             set_bridge_enabled,
+            run_script,
+            run_quick_command,
+            get_dependency_status,
+            get_project_sessions,
+            run_sequence,
+            export_env,
+            get_docker_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

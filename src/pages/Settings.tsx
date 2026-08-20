@@ -8,10 +8,11 @@ import SettingsTabs, { SettingsTab, SettingsNavGroup } from "../components/setti
 import ScanningSection from "../components/settings/ScanningSection";
 import PortMappingsSection from "../components/settings/PortMappingsSection";
 import AutoStartSection from "../components/settings/AutoStartSection";
+import SequencesSection from "../components/settings/SequencesSection";
 import AppearanceSection from "../components/settings/AppearanceSection";
 import CompanionSection from "../components/settings/CompanionSection";
 import SettingsFooter from "../components/settings/SettingsFooter";
-import { Cable, FolderOpen, Router, Play, Palette, Loader2 } from "../components/ui/icons";
+import { Cable, FolderOpen, Router, Play, Palette, Layers, Loader2 } from "../components/ui/icons";
 
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
@@ -50,6 +51,12 @@ export default function Settings() {
             label: "Auto-start",
             icon: Play,
             meta: `${settings?.auto_start.length ?? 0} services`,
+          },
+          {
+            id: "sequences",
+            label: "Sequences",
+            icon: Layers,
+            meta: `${Object.keys(settings?.sequences ?? {}).length} saved`,
           },
         ],
       },
@@ -132,6 +139,9 @@ export default function Settings() {
               {activeTab === "scanning" && <ScanningSection settings={settings} update={update} />}
               {activeTab === "ports" && <PortMappingsSection settings={settings} update={update} />}
               {activeTab === "autostart" && <AutoStartSection settings={settings} update={update} />}
+              {activeTab === "sequences" && (
+                <SequencesSection settings={settings} update={update} onError={(text) => notify(text, "error")} />
+              )}
               {activeTab === "appearance" && (
                 <AppearanceSection
                   autostart={autostart}
