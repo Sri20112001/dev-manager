@@ -95,3 +95,8 @@ The backend also persists runtime state in the same app-data directory:
   "exclude_directories": ["node_modules", "C:\\projects\\legacy"]
 }
 ```
+## Workspaces
+
+`workspaces` maps a name to a list of project ids. Each entry is a cover in the
+sidebar, next to the covers DevDock makes for monorepos and project groups. Add
+one with "Add workspace"; edit or delete it from its page.

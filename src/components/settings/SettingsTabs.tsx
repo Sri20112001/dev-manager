@@ -22,37 +22,19 @@ interface SettingsTabsProps {
 
 export default function SettingsTabs({ groups, active, onChange }: SettingsTabsProps) {
   return (
-    <nav className="flex flex-col gap-lg sticky top-4 self-start min-w-0">
-      {groups.map((group) => (
-        <div key={group.label} className="flex flex-col gap-xs">
-          <span className="font-label-caps text-label-caps text-on-surface-variant/60 uppercase tracking-widest px-md">
-            {group.label}
-          </span>
-          {group.items.map((item) => {
-            const isActive = active === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => onChange(item.id)}
-                className={`flex items-center gap-md px-md py-2.5 rounded-xl border transition-all text-left ${
-                  isActive
-                    ? "bg-primary/10 border-primary/30 text-on-surface"
-                    : "border-transparent text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
-                }`}
-              >
-                <item.icon className={`w-[18px] h-[18px] shrink-0 ${isActive ? "text-primary" : ""}`} />
-                <span className="flex flex-col min-w-0 leading-tight">
-                  <span className={`font-label-md text-label-md ${isActive ? "font-semibold" : ""}`}>
-                    {item.label}
-                  </span>
-                  {item.meta && (
-                    <span className="font-code-sm text-code-sm text-on-surface-variant/70 truncate">{item.meta}</span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+    <nav aria-label="Settings sections" className="flex flex-wrap gap-2">
+      {groups.flatMap((group) => group.items).map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          aria-current={active === item.id ? "page" : undefined}
+          title={item.meta}
+          onClick={() => onChange(item.id)}
+          className={`chip gap-1.5 ${active === item.id ? "chip-on" : ""}`}
+        >
+          <item.icon className="w-3.5 h-3.5" />
+          {item.label}
+        </button>
       ))}
     </nav>
   );

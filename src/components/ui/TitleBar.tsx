@@ -16,7 +16,7 @@ export default function TitleBar() {
 
   return (
     <div
-      className="fixed top-0 left-0 right-0 h-9 z-50 flex items-center justify-between select-none bg-surface-container-low border-b border-outline-variant/50"
+      className="fixed top-0 left-0 right-0 h-9 z-50 flex items-center justify-between select-none bg-background"
       data-tauri-drag-region
       onDoubleClick={toggleMaximize}
     >

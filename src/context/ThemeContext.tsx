@@ -16,6 +16,8 @@ interface ThemeState {
   toggleTheme: () => void;
 }
 
+const ACCENT_MOVED = "devdock.accent-moved";
+
 function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle("light", theme === "light");
   document.documentElement.classList.toggle("dark", theme === "dark");
@@ -27,21 +29,26 @@ function applyAccent(accent: Accent) {
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
   theme: "dark",
-  accent: "cyan",
+  accent: "blue",
 
   initTheme: async () => {
     try {
       const settings = await invoke<AppSettings>("get_settings");
       const theme: Theme = settings.theme === "light" ? "light" : "dark";
-      const accent: Accent = ACCENTS.includes(settings.accent as Accent)
+      let accent: Accent = ACCENTS.includes(settings.accent as Accent)
         ? (settings.accent as Accent)
-        : "cyan";
+        : "blue";
+      // Cyan was the old default, so move it to the new one once. Picking cyan again sticks.
+      const moveAccent = !localStorage.getItem(ACCENT_MOVED) && accent === "cyan";
+      localStorage.setItem(ACCENT_MOVED, "1");
+      if (moveAccent) accent = "blue";
       applyTheme(theme);
       applyAccent(accent);
       set({ theme, accent });
+      if (moveAccent) persist({ theme, accent });
     } catch {
       applyTheme("dark");
-      applyAccent("cyan");
+      applyAccent("blue");
     }
   },
 

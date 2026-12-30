@@ -15,6 +15,8 @@ import WorkspaceDetail from "../components/project-detail/WorkspaceDetail";
 import NotesAndQuickCommands from "../components/project-detail/NotesAndQuickCommands";
 import { useProcessMetrics } from "../hooks/useProcessMetrics";
 import { useLiveUptime } from "../hooks/useLiveUptime";
+import { useProjectsStore } from "../context/ProjectsContext";
+import { formatMemory } from "../utils/format";
 import { useProjectSessions } from "../hooks/useProjectSessions";
 import Button from "../components/ui/Button";
 import { FolderX, Loader2 } from "../components/ui/icons";
@@ -129,6 +131,7 @@ export default function ProjectDetail() {
   const metrics = useProcessMetrics(id);
   const sessions = useProjectSessions(id);
   const uptime = useLiveUptime(project);
+  const usage = useProjectsStore((s) => (id ? s.resourceStats?.processes[id] : undefined));
 
   if (notFound) {
     return (
@@ -292,64 +295,92 @@ export default function ProjectDetail() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <ProjectDetailHeader
         project={project}
         isRunning={isRunning}
         uptime={uptime}
         installing={installing}
-        autoStart={autoStart}
-        notify={notify}
         onBack={() => navigate(-1)}
         onStart={handleStart}
         onStop={handleStop}
         onRestart={handleRestart}
         onInstallDeps={handleInstallDeps}
-        onToggleAutoStart={toggleAutoStart}
-        onToggleNotify={toggleNotify}
         onLaunch={launchLocal}
       />
 
-      <div className="flex flex-col gap-4">
-        <ResourceChart series={metrics} />
-        <UptimeHistory sessions={sessions} />
-
-        {isRunning && project.service_type === "web_server" && project.port && (
-          <WebPreview projectId={project.id} port={project.port} name={project.name} />
-        )}
-
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
-          <DeploymentInfo
-            project={project}
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex-[999_1_460px] min-w-0 h-[480px] flex flex-col [&>*]:flex-1 [&>*]:min-h-0">
+          <LogConsole
+            logs={logs}
             isRunning={isRunning}
-            uptime={uptime}
-            onOpenExplorer={openExplorer}
-            onOpenVSCode={openVSCode}
-          />
-
-          <OverridesEditor
-            override={override}
-            defaultScript={project.dev_script}
-            availableScripts={project.available_scripts ?? []}
-            defaultPort={project.port}
-            projectPath={project.path}
-            runtime={project.runtime}
-            dirty={overrideDirty}
-            onOverrideChange={handleOverrideChange}
-            onSave={saveOverride}
+            follow={follow}
+            onToggleFollow={() => setFollow((f) => !f)}
+            onClear={clearLogs}
           />
         </div>
 
-        <NotesAndQuickCommands projectId={project.id} projectName={project.name} />
+        <div className="flex flex-col gap-3 flex-[1_1_260px] min-w-0">
+          <section className="panel text-[13px]">
+            <h2 className="text-[13.5px] font-semibold mb-2">Details</h2>
+            {(
+              [
+                ["Port", project.port ?? "none"],
+                ["Command", project.run_command || project.dev_script || "none"],
+                ["CPU", usage ? `${usage.cpu.toFixed(1)}%` : "-"],
+                ["Memory", usage ? formatMemory(usage.memory) : "-"],
+                ["Sessions", sessions.length],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="flex justify-between gap-3 border-t border-outline-variant py-2">
+                <span className="text-on-surface-variant">{label}</span>
+                <span className="truncate" title={String(value)}>{value}</span>
+              </div>
+            ))}
+            {(
+              [
+                ["Notify when it stops", notify, toggleNotify],
+                ["Start with DevDock", autoStart, toggleAutoStart],
+              ] as const
+            ).map(([label, checked, toggle]) => (
+              <label key={label} className="flex items-center justify-between gap-3 border-t border-outline-variant py-2">
+                {label}
+                <input type="checkbox" checked={checked} onChange={toggle} className="w-4 h-4 accent-primary" />
+              </label>
+            ))}
+          </section>
 
-        <LogConsole
-          logs={logs}
+          {isRunning && project.service_type === "web_server" && project.port && (
+            <WebPreview projectId={project.id} port={project.port} name={project.name} />
+          )}
+        </div>
+      </div>
+
+      <ResourceChart series={metrics} />
+      <UptimeHistory sessions={sessions} />
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-stretch">
+        <DeploymentInfo
+          project={project}
           isRunning={isRunning}
-          follow={follow}
-          onToggleFollow={() => setFollow((f) => !f)}
-          onClear={clearLogs}
+          uptime={uptime}
+          onOpenExplorer={openExplorer}
+          onOpenVSCode={openVSCode}
+        />
+        <OverridesEditor
+          override={override}
+          defaultScript={project.dev_script}
+          availableScripts={project.available_scripts ?? []}
+          defaultPort={project.port}
+          projectPath={project.path}
+          runtime={project.runtime}
+          dirty={overrideDirty}
+          onOverrideChange={handleOverrideChange}
+          onSave={saveOverride}
         />
       </div>
+
+      <NotesAndQuickCommands projectId={project.id} projectName={project.name} />
     </div>
   );
 }

@@ -73,6 +73,8 @@ export interface AppSettings {
   auto_start_groups?: string[];
   quick_commands?: Record<string, string[]>;
   sequences?: Record<string, string[]>;
+  /** Workspaces the user made: name to project ids. */
+  workspaces?: Record<string, string[]>;
   /** System-wide shortcut that shows the window. Empty turns it off. */
   global_shortcut?: string;
 }
