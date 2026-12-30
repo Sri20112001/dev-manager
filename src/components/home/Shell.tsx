@@ -67,9 +67,13 @@ const Shell = () => {
     let active = true;
     const unlistenStarted = listen("process-started", loadProjects);
     const unlistenExited = listen("process-exited", (event) => {
-      const payload = event.payload as { project_name?: string; exit_code?: number };
+      const payload = event.payload as {
+        project_name?: string;
+        exit_code?: number;
+        requested?: boolean;
+      };
       const code = payload.exit_code;
-      if (code != null && code !== 0) {
+      if (!payload.requested && code != null && code !== 0) {
         toast(
           "error",
           `${payload.project_name ?? "A project"} crashed with exit code ${code}`
@@ -165,7 +169,7 @@ const Shell = () => {
         runningCount={running.length}
         running={running}
         open={sidebarOpen}
-        onToggle={() => setSidebarOpen(sidebarOpen)}
+        onToggle={() => setSidebarOpen((open) => !open)}
         onRefresh={loadProjects}
       />
       <main

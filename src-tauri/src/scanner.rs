@@ -97,6 +97,10 @@ pub struct RunningRecord {
     /// a live PID + open port is a hint, not proof of ownership.
     #[serde(default)]
     pub verified: bool,
+    /// OS start time (epoch seconds) of `pid`, used to detect PID reuse
+    /// before killing a process restored from a previous session.
+    #[serde(default)]
+    pub process_start: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -369,6 +373,12 @@ pub fn set_running_record(project_id: &str, record: RunningRecord) {
 
 pub fn remove_running_record(project_id: &str) {
     RUNNING_RECORDS.lock().unwrap().remove(project_id);
+}
+
+/// Drop records restored from disk whose PID no longer belongs to the process
+/// DevDock started.
+pub fn retain_running_records(keep: impl Fn(&RunningRecord) -> bool) {
+    RUNNING_RECORDS.lock().unwrap().retain(|_, r| keep(r));
 }
 
 pub fn clear_running_records() {

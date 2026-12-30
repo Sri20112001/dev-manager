@@ -10,7 +10,7 @@ use tauri::{
     Emitter, Manager, RunEvent,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
-use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 
 fn get_settings_path(app: &tauri::AppHandle) -> std::path::PathBuf {
@@ -95,6 +95,22 @@ fn kill_pid_tree(pid: u32) {
     let _ = command("taskkill", &["/PID", &pid.to_string(), "/T", "/F"]).output();
 }
 
+/// OS start time (epoch seconds) of a live process, or `None` if it is gone.
+fn process_start_time(pid: u32) -> Option<u64> {
+    let pid = sysinfo::Pid::from_u32(pid);
+    let mut sys = sysinfo::System::new();
+    if !sys.refresh_process(pid) {
+        return None;
+    }
+    sys.process(pid).map(|p| p.start_time())
+}
+
+/// True only when `rec.pid` is still the process DevDock spawned, not another
+/// program that was given the same PID later.
+fn record_is_ours(rec: &scanner::RunningRecord) -> bool {
+    rec.process_start.is_some() && process_start_time(rec.pid) == rec.process_start
+}
+
 fn insert_running(
     app: &tauri::AppHandle,
     project_id: &str,
@@ -120,6 +136,7 @@ fn insert_running(
             port,
             started_at: ts,
             verified: true,
+            process_start: process_start_time(pid),
         },
     );
     let _ = scanner::save_runtime(&get_runtime_path(app));
@@ -274,8 +291,9 @@ fn spawn_output_monitor(
     id: String,
     name: String,
     mut child: std::process::Child,
-    on_exit: Option<Box<dyn FnOnce(&tauri::AppHandle, i32) + Send + 'static>>,
+    on_exit: Option<Box<dyn FnOnce(&tauri::AppHandle, i32, bool) + Send + 'static>>,
 ) {
+    let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -327,13 +345,15 @@ fn spawn_output_monitor(
             .wait()
             .map(|s| s.code().unwrap_or(-1))
             .unwrap_or(-1);
+        let requested = REQUESTED_STOPS.lock().unwrap().remove(&pid);
         if let Some(f) = on_exit {
-            f(&app_for_wait, exit_code);
+            f(&app_for_wait, exit_code, requested);
         }
         let _ = app_for_wait.emit("process-exited", serde_json::json!({
             "project_id": id_for_wait,
             "project_name": name_for_wait,
             "exit_code": exit_code,
+            "requested": requested,
             "timestamp": scanner::now_ts(),
         }));
     });
@@ -341,7 +361,7 @@ fn spawn_output_monitor(
 
 fn spawn_process_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
     let app_clone = app.clone();
-    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |app, exit_code| {
+    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |app, exit_code, requested| {
         let mut running = RUNNING_PROCESSES.lock().unwrap();
         running.remove(&id);
         drop(running);
@@ -354,7 +374,9 @@ fn spawn_process_monitor(app: tauri::AppHandle, id: String, name: String, child:
             settings.muted_notifications.contains(&id)
         };
         if !muted {
-            let body = if exit_code == 0 {
+            let body = if requested {
+                format!("{} was stopped", name)
+            } else if exit_code == 0 {
                 format!("{} has exited", name)
             } else {
                 format!("{} crashed with exit code {}", name, exit_code)
@@ -371,7 +393,7 @@ fn spawn_process_monitor(app: tauri::AppHandle, id: String, name: String, child:
 fn spawn_install_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
     let app_clone = app.clone();
     let name_clone = name.clone();
-    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |_app, _exit| {
+    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |_app, _exit, _requested| {
         let _ = app_clone.emit("install-finished", serde_json::json!({
             "project_id": id,
             "project_name": name_clone,
@@ -388,6 +410,16 @@ fn spawn_install_monitor(app: tauri::AppHandle, id: String, name: String, child:
     })));
 }
 
+fn is_already_running(id: &str) -> bool {
+    if RUNNING_PROCESSES.lock().unwrap().contains_key(id) {
+        return true;
+    }
+    scanner::running_records()
+        .get(id)
+        .and_then(|rec| rec.port)
+        .is_some_and(scanner::is_port_open)
+}
+
 fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String> {
     let projects = scan_projects();
     let project = projects
@@ -401,6 +433,13 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
         for service_id in service_ids {
             let _ = start_project_internal(app.clone(), &service_id);
         }
+        return Ok(());
+    }
+
+    // Held until the process is registered, so two overlapping starts cannot
+    // both pass the running check.
+    let _start_guard = START_LOCK.lock().unwrap();
+    if is_already_running(id) {
         return Ok(());
     }
 
@@ -422,6 +461,14 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
     if let Some(ov) = settings.overrides.get(id) {
         if let Some(env) = &ov.env {
             extra_env = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        }
+    }
+
+    // An explicit override must reach servers that read PORT, not only those
+    // that accept --port. An env var set by the user still wins.
+    if let Some(p) = settings.overrides.get(id).and_then(|o| o.port) {
+        if !extra_env.iter().any(|(k, _)| k == "PORT") {
+            extra_env.push(("PORT".to_string(), p.to_string()));
         }
     }
 
@@ -475,9 +522,7 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
     } else {
         cmd = command("cmd", &["/c", "npm", "run", &script]);
         if let Some(p) = port {
-            if settings.overrides.get(id).and_then(|o| o.port).is_none() {
-                cmd.arg("--").arg("--port").arg(p.to_string());
-            }
+            cmd.arg("--").arg("--port").arg(p.to_string());
         }
     }
     for (k, v) in &extra_env {
@@ -514,31 +559,6 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
 
 #[tauri::command]
 fn start_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let projects = scan_projects();
-    let project = projects
-        .iter()
-        .find(|p| p.id == id)
-        .ok_or("Project not found")?;
-    if project.kind == "workspace" {
-        let service_ids = service_ids_below(&projects, &id);
-        for service_id in service_ids {
-            let _ = start_project_internal(app.clone(), &service_id);
-        }
-        return Ok(());
-    }
-    {
-        let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        if running.contains_key(&id) {
-            return Ok(());
-        }
-    }
-    if let Some(rec) = scanner::running_records().get(&id) {
-        if let Some(port) = rec.port {
-            if scanner::is_port_open(port) {
-                return Ok(());
-            }
-        }
-    }
     start_project_internal(app, &id)
 }
 
@@ -560,14 +580,21 @@ fn stop_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
         let mut running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
         running.remove(&id).map(|p| p.pid)
     };
-    let pid = match pid {
-        Some(p) => p,
-        None => scanner::running_records()
-            .get(&id)
-            .map(|r| r.pid)
-            .ok_or("Project is not running")?,
-    };
-    kill_pid_tree(pid);
+    match pid {
+        Some(p) => {
+            REQUESTED_STOPS.lock().unwrap().insert(p);
+            kill_pid_tree(p);
+        }
+        None => {
+            let rec = scanner::running_records()
+                .get(&id)
+                .cloned()
+                .ok_or("Project is not running")?;
+            if record_is_ours(&rec) {
+                kill_pid_tree(rec.pid);
+            }
+        }
+    }
     remove_running(&app, &id);
     Ok(())
 }
@@ -901,11 +928,12 @@ fn stop_all_internal(app: &tauri::AppHandle) {
     };
     let records = scanner::running_records();
     for (_, rec) in records {
-        if !procs.contains(&rec.pid) {
+        if !procs.contains(&rec.pid) && record_is_ours(&rec) {
             kill_pid_tree(rec.pid);
         }
     }
     for pid in procs {
+        REQUESTED_STOPS.lock().unwrap().insert(pid);
         kill_pid_tree(pid);
     }
     scanner::clear_running_records();
@@ -1097,6 +1125,9 @@ fn is_autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
 }
 
 lazy_static::lazy_static! {
+    /// PIDs the user asked to stop, so their exit is not reported as a crash.
+    static ref REQUESTED_STOPS: std::sync::Mutex<std::collections::HashSet<u32>> = std::sync::Mutex::new(std::collections::HashSet::new());
+    static ref START_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     static ref SYSINFO: std::sync::Mutex<sysinfo::System> = std::sync::Mutex::new(sysinfo::System::new());
     static ref GPU_CACHE: std::sync::Mutex<Option<GpuStats>> = std::sync::Mutex::new(None);
 }
@@ -1429,11 +1460,6 @@ pub fn run() {
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_shortcut(Shortcut::new(
-                    Some(Modifiers::CONTROL | Modifiers::SHIFT),
-                    Code::KeyS,
-                ))
-                .unwrap()
                 .with_handler(|app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         show_main_window(app);
@@ -1455,6 +1481,8 @@ pub fn run() {
             scanner::set_logs_dir(logs_dir);
             scanner::load_settings(&get_settings_path(&handle));
             scanner::load_runtime(&get_runtime_path(&handle));
+            scanner::retain_running_records(record_is_ours);
+            let _ = scanner::save_runtime(&get_runtime_path(&handle));
             scanner::load_history(&get_history_path(&handle));
             scanner::load_sessions(&get_sessions_path(&handle));
             let settings_path = get_settings_path(&handle);
@@ -1486,6 +1514,11 @@ pub fn run() {
                 }
             }
             let _ = build_tray(app);
+            // Another app may already own this shortcut; that must not stop launch.
+            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyS);
+            if let Err(e) = app.global_shortcut().register(shortcut) {
+                eprintln!("global shortcut Ctrl+Shift+S unavailable: {}", e);
+            }
             bridge::start(handle.clone());
             Ok(())
         })

@@ -8,8 +8,8 @@ interface UptimeHistoryProps {
 
 const BAR_HEIGHT = 64;
 
-function fmtDuration(ms: number): string {
-  const s = Math.floor(ms / 1000);
+function fmtDuration(seconds: number): string {
+  const s = Math.floor(seconds);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ${s % 60}s`;
@@ -18,7 +18,7 @@ function fmtDuration(ms: number): string {
 }
 
 function fmtTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 export default function UptimeHistory({ sessions }: UptimeHistoryProps) {

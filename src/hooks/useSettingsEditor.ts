@@ -63,18 +63,26 @@ export function useSettingsEditor() {
   const isDirty = settings !== null && persisted !== null && !deepEqual(settings, persisted);
 
   const save = useCallback(async () => {
-    if (!settings) return;
+    if (!settings || !persisted) return;
     setSaving(true);
     setMessage(null);
     try {
-      await invoke("save_settings", { settings });
-      setPersisted(settings);
+      // Theme, notes and overrides are saved elsewhere while this page is open,
+      // so apply only the fields edited here on top of the latest settings.
+      const latest = await invoke<AppSettings>("get_settings");
+      const edited = Object.fromEntries(
+        Object.entries(settings).filter(([k, v]) => !deepEqual(v, persisted[k as keyof AppSettings]))
+      );
+      const next: AppSettings = { ...latest, ...edited };
+      await invoke("save_settings", { settings: next });
+      setSettings(next);
+      setPersisted(next);
       setMessage({ type: "success", text: "All changes saved." });
     } catch (e) {
       setMessage({ type: "error", text: `Couldn't save settings: ${e}` });
     }
     setSaving(false);
-  }, [settings]);
+  }, [settings, persisted]);
 
   const reset = useCallback(() => {
     if (!persisted) return;

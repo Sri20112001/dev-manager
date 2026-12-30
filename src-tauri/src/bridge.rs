@@ -250,7 +250,7 @@ fn origin_allowed(origin: &str) -> bool {
         return false;
     }
     if let Some(rest) = origin.strip_prefix("chrome-extension://") {
-        return rest.len() == 32 && rest.chars().all(|c| c.is_ascii_hexdigit());
+        return rest.len() == 32 && rest.chars().all(|c| ('a'..='p').contains(&c));
     }
     for host in ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"] {
         if origin.starts_with(host) {
@@ -367,7 +367,8 @@ async fn context(
         .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "missing or invalid 'port' query param"))?;
 
     let projects = crate::bridge_scan_projects();
-    let running = scanner::RUNNING_PROCESSES.lock().unwrap();
+    // Clone so the lock is released before runtime_stats_for locks it again.
+    let running = scanner::RUNNING_PROCESSES.lock().unwrap().clone();
     let records = scanner::running_records();
 
     // Resolution order: live process by actual bound port, then persisted
@@ -572,5 +573,18 @@ async fn stream_logs(socket: WebSocket, id: String) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_allowed;
+
+    #[test]
+    fn allows_chrome_extension_ids() {
+        assert!(origin_allowed("chrome-extension://nmmhkkegccagdldgiimedpiccmgmieda"));
+        assert!(!origin_allowed("chrome-extension://zmmhkkegccagdldgiimedpiccmgmieda"));
+        assert!(!origin_allowed("chrome-extension://short"));
+        assert!(!origin_allowed("https://example.com"));
     }
 }
