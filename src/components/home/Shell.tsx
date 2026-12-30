@@ -1,5 +1,6 @@
 import TitleBar from "../ui/TitleBar";
 import Sidebar from "../ui/Sidebar";
+import { useWorkspaces } from "../../context/WorkspacesContext";
 
 import Project from "../../pages/Project";
 import ProjectDetail from "../../pages/ProjectDetail";
@@ -24,7 +25,8 @@ const Shell = () => {
   const { toggleTheme } = useTheme();
   const { toast } = useToast();
   const navigate = useNavigate();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const resourceStats = useProjectsStore((s) => s.resourceStats);
   const [closeCount, setCloseCount] = useState(0);
   const [minSplashDone, setMinSplashDone] = useState(false);
 
@@ -60,10 +62,12 @@ const Shell = () => {
   }, []);
 
   const running = projects.filter((p) => p.kind === "service" && p.status === "running");
+  const serviceCount = projects.filter((p) => p.kind === "service").length;
   const runningKey = running.map((p) => p.id).join("|");
 
   useEffect(() => {
     useThemeStore.getState().initTheme();
+    useWorkspaces.getState().load();
     loadProjects();
 
     let active = true;
@@ -83,7 +87,10 @@ const Shell = () => {
       }
       loadProjects();
     });
-    const unlistenSettings = listen("settings-changed", loadProjects);
+    const unlistenSettings = listen("settings-changed", () => {
+      loadProjects();
+      useWorkspaces.getState().load();
+    });
     const unlistenTask = listen<TaskFinished>("task-finished", ({ payload }) => {
       const ok = payload.exit_code === 0;
       const what =
@@ -168,7 +175,7 @@ const Shell = () => {
         toggleTheme();
       } else if (key === "b") {
         e.preventDefault();
-        setSidebarOpen((open) => !open);
+        setSidebarCollapsed((collapsed) => !collapsed);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -182,27 +189,32 @@ const Shell = () => {
   return (
     <div
       className="h-screen flex flex-col overflow-hidden bg-background text-on-background pt-9"
-      style={{ "--sidebar-width": sidebarOpen ? "15rem" : "4rem" } as CSSProperties}
+      style={{ "--sidebar-width": sidebarCollapsed ? "3.5rem" : "12rem" } as CSSProperties}
     >
       <TitleBar />
-      <Sidebar
-        runningCount={running.length}
-        running={running}
-        open={sidebarOpen}
-        onToggle={() => setSidebarOpen((open) => !open)}
-        onRefresh={loadProjects}
-      />
-      <main
-        className="ml-[var(--sidebar-width)] flex-1 flex flex-col gap-lg min-w-0 min-h-0 overflow-auto px-4 sm:px-6 lg:px-10 xl:px-12 py-6 lg:py-8 transition-all duration-200"
-      >
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/project" element={<Project />} />
-          <Route path="/project/:id" element={<ProjectDetail />} />
-          <Route path="/logs" element={<Logs />} />
-          <Route path="/settings" element={<Settings />} />
-        </Routes>
-      </main>
+      <Sidebar collapsed={sidebarCollapsed} />
+      <div className="ml-[var(--sidebar-width)] flex-1 flex flex-col min-w-0 min-h-0">
+        <main className="flex-1 flex flex-col gap-3 min-w-0 min-h-0 overflow-auto px-3 py-2">
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/project" element={<Project />} />
+            <Route path="/project/:id" element={<ProjectDetail />} />
+            <Route path="/logs" element={<Logs />} />
+            <Route path="/settings" element={<Settings />} />
+          </Routes>
+        </main>
+        <footer className="mx-3 flex shrink-0 flex-wrap justify-between gap-2 border-t border-outline-variant py-2 text-[11.5px] text-on-surface-variant">
+          <span>
+            {serviceCount} projects, {running.length} running
+          </span>
+          {resourceStats && resourceStats.total_memory > 0 && (
+            <span>
+              CPU {resourceStats.system_cpu.toFixed(0)}%, memory {(resourceStats.used_memory / 1024 ** 3).toFixed(1)} of{" "}
+              {(resourceStats.total_memory / 1024 ** 3).toFixed(1)} GB
+            </span>
+          )}
+        </footer>
+      </div>
       <ConfirmDialog
         open={closeCount > 0}
         title="Quit DevDock?"

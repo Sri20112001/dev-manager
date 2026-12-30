@@ -138,9 +138,9 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
 
   return (
     <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden shadow-lg flex flex-col shrink-0 h-[480px]">
-      <div className="flex justify-between items-center px-4 py-3 bg-zinc-900/80 border-b border-zinc-800 backdrop-blur-sm">
+      <div className="flex flex-wrap gap-2 justify-between items-center px-4 py-3 bg-zinc-900/80 border-b border-zinc-800 backdrop-blur-sm">
         <div className="flex items-center gap-2">
-          <Terminal className="text-zinc-400 w-[18px] h-[18px]" />
+          <Terminal className="text-zinc-400 w-[18px] h-[18px] shrink-0" />
           <span className="font-code-sm text-zinc-200 font-medium">Console Output</span>
           {isRunning && (
             <span className="relative flex h-2 w-2">

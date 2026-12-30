@@ -509,6 +509,9 @@ pub struct AppSettings {
     /// Named run sequences: name → ordered list of project ids to start together.
     #[serde(default)]
     pub sequences: HashMap<String, Vec<String>>,
+    /// Workspaces the user made: name → project ids shown under that cover.
+    #[serde(default)]
+    pub workspaces: HashMap<String, Vec<String>>,
     /// System-wide shortcut that shows the window. Empty turns it off.
     #[serde(default = "default_global_shortcut")]
     pub global_shortcut: String,
@@ -538,7 +541,7 @@ impl Default for AppSettings {
             auto_start: Vec::new(),
             overrides: HashMap::new(),
             theme: "dark".to_string(),
-            accent: "cyan".to_string(),
+            accent: "blue".to_string(),
             exclude_directories: Vec::new(),
             schema_version: 2,
             muted_notifications: Vec::new(),
@@ -548,6 +551,7 @@ impl Default for AppSettings {
             auto_start_groups: Vec::new(),
             quick_commands: HashMap::new(),
             sequences: HashMap::new(),
+            workspaces: HashMap::new(),
         }
     }
 }

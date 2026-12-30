@@ -9,21 +9,45 @@
   }
 }
 
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-[7px] border border-outline-variant bg-surface-container-low text-[13px] font-medium text-on-surface whitespace-nowrap transition-colors hover:bg-surface-container disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .btn-primary {
+    @apply border-primary bg-primary text-on-primary hover:bg-primary hover:opacity-90;
+  }
+  .icon-btn {
+    @apply inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .field {
+    @apply h-8 rounded-[7px] border border-outline-variant bg-surface-container-low px-2.5 text-[13px] text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary;
+  }
+  .chip {
+    @apply inline-flex items-center h-[30px] px-3 rounded-full border border-outline-variant bg-surface-container-low text-[13px] font-medium text-on-surface whitespace-nowrap transition-colors hover:bg-surface-container;
+  }
+  .chip-on {
+    @apply border-primary bg-primary/10 text-primary hover:bg-primary/10;
+  }
+  .panel {
+    @apply rounded-xl border border-outline-variant bg-surface-container-low p-4;
+  }
+}
+
 :root {
-  --background: 11 19 38;
-  --on-background: 218 226 253;
-  --surface: 11 19 38;
-  --on-surface: 218 226 253;
-  --surface-dim: 11 19 38;
+  --background: 7 11 19;
+  --on-background: 232 237 244;
+  --surface: 7 11 19;
+  --on-surface: 232 237 244;
+  --surface-dim: 7 11 19;
   --surface-bright: 49 57 77;
   --surface-tint: 76 215 246;
-  --surface-variant: 45 52 73;
-  --on-surface-variant: 188 201 205;
-  --surface-container-lowest: 6 14 32;
-  --surface-container-low: 19 27 46;
-  --surface-container: 23 31 51;
-  --surface-container-high: 34 42 61;
-  --surface-container-highest: 45 52 73;
+  --surface-variant: 36 47 64;
+  --on-surface-variant: 152 164 181;
+  --surface-container-lowest: 10 15 25;
+  --surface-container-low: 17 24 35;
+  --surface-container: 21 29 41;
+  --surface-container-high: 29 39 54;
+  --surface-container-highest: 36 47 64;
   --inverse-surface: 218 226 253;
   --inverse-on-surface: 40 48 68;
   --inverse-primary: 0 104 122;
@@ -43,7 +67,7 @@
   --secondary-fixed-dim: 79 219 200;
   --on-secondary-fixed: 0 32 28;
   --on-secondary-fixed-variant: 0 80 72;
-  --tertiary: 78 222 163;
+  --tertiary: 79 209 165;
   --on-tertiary: 0 56 36;
   --tertiary-container: 27 189 133;
   --on-tertiary-container: 0 69 46;
@@ -55,25 +79,25 @@
   --on-error: 105 0 5;
   --error-container: 147 0 10;
   --on-error-container: 255 218 214;
-  --outline: 134 147 151;
-  --outline-variant: 61 73 76;
+  --outline: 110 122 140;
+  --outline-variant: 34 44 58;
 }
 
 html.light {
-  --background: 246 250 255;
-  --on-background: 23 29 33;
-  --surface: 246 250 255;
-  --on-surface: 23 29 33;
+  --background: 247 250 253;
+  --on-background: 22 32 43;
+  --surface: 247 250 253;
+  --on-surface: 22 32 43;
   --surface-dim: 216 225 230;
   --surface-bright: 252 253 255;
   --surface-tint: 0 99 123;
-  --surface-variant: 219 229 234;
-  --on-surface-variant: 64 72 77;
+  --surface-variant: 220 228 236;
+  --on-surface-variant: 91 102 117;
   --surface-container-lowest: 255 255 255;
-  --surface-container-low: 240 248 253;
-  --surface-container: 234 240 244;
-  --surface-container-high: 224 233 239;
-  --surface-container-highest: 219 228 234;
+  --surface-container-low: 255 255 255;
+  --surface-container: 236 241 246;
+  --surface-container-high: 228 234 241;
+  --surface-container-highest: 220 228 236;
   --inverse-surface: 45 49 53;
   --inverse-on-surface: 235 241 245;
   --inverse-primary: 116 205 238;
@@ -93,7 +117,7 @@ html.light {
   --secondary-fixed-dim: 152 205 219;
   --on-secondary-fixed: 0 30 42;
   --on-secondary-fixed-variant: 4 78 95;
-  --tertiary: 36 110 140;
+  --tertiary: 19 121 91;
   --on-tertiary: 255 255 255;
   --tertiary-container: 194 234 255;
   --on-tertiary-container: 0 53 70;
@@ -105,8 +129,8 @@ html.light {
   --on-error: 255 255 255;
   --error-container: 255 218 214;
   --on-error-container: 65 0 2;
-  --outline: 111 121 126;
-  --outline-variant: 188 200 205;
+  --outline: 130 141 155;
+  --outline-variant: 224 230 237;
 }
 
 /* ---------- Accent schemes (dark) ---------- */
@@ -183,11 +207,11 @@ html[data-accent="sky"]:not(.light) {
 }
 
 html[data-accent="blue"]:not(.light) {
-  --primary: 147 197 253;
-  --on-primary: 30 58 138;
+  --primary: 76 154 245;
+  --on-primary: 6 16 31;
   --primary-container: 37 99 235;
   --on-primary-container: 219 234 254;
-  --surface-tint: 147 197 253;
+  --surface-tint: 76 154 245;
 }
 
 html[data-accent="purple"]:not(.light) {
@@ -310,11 +334,11 @@ html[data-accent="sky"].light {
 }
 
 html[data-accent="blue"].light {
-  --primary: 29 78 216;
+  --primary: 0 97 213;
   --on-primary: 255 255 255;
   --primary-container: 219 234 254;
   --on-primary-container: 30 58 138;
-  --surface-tint: 29 78 216;
+  --surface-tint: 0 97 213;
 }
 
 html[data-accent="purple"].light {
@@ -428,37 +452,4 @@ html::-webkit-scrollbar { display: none; }
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-/* ---------- Creative project page ---------- */
-@keyframes blob-drift {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  25% { transform: translate(24px, -18px) scale(1.08); }
-  50% { transform: translate(-16px, 12px) scale(0.95); }
-  75% { transform: translate(12px, 20px) scale(1.05); }
-}
-
-@keyframes card-in {
-  from { opacity: 0; transform: translateY(14px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes gradient-pan {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-.animate-blob { animation: blob-drift 16s ease-in-out infinite; }
-.animate-blob-delayed { animation: blob-drift 20s ease-in-out infinite reverse; }
-
-.animate-card-in { animation: card-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
-
-.hero-gradient {
-  background-image:
-    radial-gradient(60rem 60rem at 0% 0%, rgb(var(--primary) / 0.10), transparent 60%),
-    radial-gradient(50rem 50rem at 100% 0%, rgb(var(--tertiary) / 0.10), transparent 55%),
-    radial-gradient(40rem 40rem at 80% 100%, rgb(var(--secondary) / 0.08), transparent 60%);
-  background-size: 200% 200%;
-  animation: gradient-pan 14s ease infinite;
 }

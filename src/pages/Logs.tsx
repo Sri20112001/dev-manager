@@ -3,7 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import type { LogEntry } from "../types";
 import { formatLogTime, logLevelClass } from "../utils/logs";
-import { Activity, FolderOpen, Pause, Play, Search, Sparkles, Trash2, X } from "../components/ui/icons";
+import { FolderOpen, Pause, Play, Trash2 } from "../components/ui/icons";
+import PageHeader from "../components/ui/PageHeader";
 
 const LEVELS = ["all", "info", "success", "warn", "error", "debug"];
 
@@ -64,117 +65,60 @@ export default function Logs() {
   const errorCount = logs.filter((l) => l.level === "error").length;
 
   return (
-    <div className="flex flex-col gap-lg h-full">
-      <div className="relative overflow-hidden rounded-2xl border border-outline-variant bg-surface-container-low px-lg py-xl">
-        <div className="pointer-events-none absolute inset-0 hero-gradient" />
-        <div className="pointer-events-none absolute -top-20 -right-16 w-72 h-72 rounded-full bg-error/10 blur-3xl animate-blob" />
-        <div className="pointer-events-none absolute -bottom-24 left-1/4 w-72 h-72 rounded-full bg-primary/10 blur-3xl animate-blob-delayed" />
-        <div className="relative flex flex-wrap items-center justify-between gap-md">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-sm py-0.5 rounded-full bg-error/10 text-error border border-error/20 font-label-caps text-[10px] uppercase font-bold mb-sm">
-              <Sparkles className="w-3 h-3" />
-              Live Feed
-            </div>
-            <h1 className="font-headline-lg text-headline-lg text-on-surface font-bold tracking-tight">Logs</h1>
-            <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-              Global output of every project, streamed in real time.
-            </p>
-          </div>
-          <div className="flex items-center gap-sm">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-tertiary/30 bg-tertiary/10 text-tertiary font-code-sm text-[12px]">
-              <span className="w-2 h-2 rounded-full bg-tertiary status-pulse" />
-              {logs.length} lines
-            </span>
-            {errorCount > 0 && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-error/30 bg-error/10 text-error font-code-sm text-[12px]">
-                <span className="w-2 h-2 rounded-full bg-error" />
-                {errorCount} error{errorCount === 1 ? "" : "s"}
-              </span>
-            )}
-            <button
-              onClick={() => setFollow((f) => !f)}
-              className={`flex items-center gap-2 px-md py-1.5 rounded-lg font-label-caps text-label-caps transition-all ${
-                follow
-                  ? "bg-tertiary text-on-tertiary"
-                  : "bg-surface-container border border-outline-variant text-on-surface-variant hover:text-on-surface"
-              }`}
-            >
-              {follow ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {follow ? "Following" : "Paused"}
-            </button>
-            <button
-              onClick={() => invoke("open_logs_folder").catch(console.error)}
-              className="flex items-center gap-2 px-md py-1.5 rounded-lg bg-surface-container border border-outline-variant text-on-surface-variant hover:text-on-surface transition-all font-label-caps text-label-caps"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              Open Folder
-            </button>
-            <button
-              onClick={clearLogs}
-              className="flex items-center gap-2 px-md py-1.5 rounded-lg bg-surface-container border border-outline-variant text-on-surface-variant hover:text-error hover:border-error/30 transition-all font-label-caps text-label-caps"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Clear
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-md px-lg py-3 rounded-xl border border-outline-variant bg-surface-container-low">
-        <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none w-[15px] h-[15px]" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter log lines..."
-            className="w-full bg-surface-container border border-outline-variant rounded-lg py-1.5 pl-8 pr-8 text-sm text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all"
-          />
-          {search && (
-            <button
-              onClick={() => setSearch("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-on-surface-variant hover:text-on-surface"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        <select
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          className="bg-surface-container border border-outline-variant rounded-lg px-md py-1.5 text-on-surface font-body-sm focus:outline-none focus:border-primary"
-        >
-          <option value="all">All Projects</option>
-          {projects.map(([id, name]) => (
-            <option key={id} value={id}>{name}</option>
-          ))}
-        </select>
-
-        <select
-          value={level}
-          onChange={(e) => setLevel(e.target.value)}
-          className="bg-surface-container border border-outline-variant rounded-lg px-md py-1.5 text-on-surface font-body-sm focus:outline-none focus:border-primary"
-        >
+    <div className="flex flex-col gap-3 h-full">
+      <PageHeader
+        title="Logs"
+        subtitle={`${logs.length} lines${errorCount ? `, ${errorCount} ${errorCount === 1 ? "error" : "errors"}` : ""}`}
+      >
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          aria-label="Search logs"
+          placeholder="Search logs"
+          className="field w-56"
+        />
+        <select aria-label="Level" value={level} onChange={(e) => setLevel(e.target.value)} className="field">
           {LEVELS.map((l) => (
             <option key={l} value={l}>
-              {l === "all" ? "All Levels" : l}
+              {l === "all" ? "All levels" : l}
             </option>
           ))}
         </select>
+        <button type="button" className="btn" aria-pressed={follow} onClick={() => setFollow((f) => !f)}>
+          {follow ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          {follow ? "Pause" : "Follow"}
+        </button>
+        <button type="button" className="btn" onClick={() => invoke("open_logs_folder").catch(console.error)}>
+          <FolderOpen className="w-3.5 h-3.5" />
+          Open folder
+        </button>
+        <button type="button" className="btn" onClick={clearLogs}>
+          <Trash2 className="w-3.5 h-3.5" />
+          Clear
+        </button>
+      </PageHeader>
 
-        <span className="ml-auto font-code-sm text-[11px] text-on-surface-variant shrink-0">
-          <Activity className="inline w-3.5 h-3.5 mr-1" />
-          {filtered.length} shown
-        </span>
+      <div className="flex flex-wrap gap-2">
+        {[["all", "All projects"] as const, ...projects].map(([id, name]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={filter === id}
+            onClick={() => setFilter(id)}
+            className={`chip ${filter === id ? "chip-on" : ""}`}
+          >
+            {name}
+          </button>
+        ))}
       </div>
 
-      <div className="flex-1 bg-zinc-950 border border-outline-variant rounded-xl overflow-hidden flex flex-col min-h-0">
+      <div className="flex-1 bg-[#0d1420] border border-outline-variant rounded-xl overflow-hidden flex flex-col min-h-0">
         <div
           ref={scrollerRef}
           onScroll={onScroll}
           className="flex-1 p-md font-code-sm text-code-sm overflow-y-auto no-scrollbar"
-          style={{ minHeight: "600px" }}
+          style={{ minHeight: "300px" }}
         >
           {filtered.length === 0 ? (
             <p className="text-zinc-400">[Dev Manager] Waiting for process output...</p>
@@ -198,9 +142,6 @@ export default function Logs() {
               </div>
             ))
           )}
-        </div>
-        <div className="px-md py-sm bg-surface-container border-t border-outline-variant text-on-surface-variant font-code-sm text-[11px]">
-          {filtered.length} lines {filter !== "all" && `(filtered: ${filter})`}
         </div>
       </div>
     </div>

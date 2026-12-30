@@ -12,6 +12,7 @@ import SequencesSection from "../components/settings/SequencesSection";
 import AppearanceSection from "../components/settings/AppearanceSection";
 import CompanionSection from "../components/settings/CompanionSection";
 import SettingsFooter from "../components/settings/SettingsFooter";
+import PageHeader from "../components/ui/PageHeader";
 import { Cable, FolderOpen, Router, Play, Palette, Layers, Loader2 } from "../components/ui/icons";
 
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
@@ -115,20 +116,12 @@ export default function Settings() {
   }, [autostart, setAutostart, notify]);
 
   return (
-    <div className="flex flex-col gap-lg pb-24">
-      <div className="flex items-center justify-between pb-md border-b border-outline-variant/30">
-        <div>
-          <h2 className="font-headline-md text-headline-md text-on-surface font-bold tracking-tight">Settings</h2>
-          <p className="font-body-sm text-on-surface-variant">
-            Configure how DevDock discovers, runs, and manages projects.
-          </p>
-        </div>
-      </div>
+    <div className="flex flex-col gap-3 pb-24">
+      <PageHeader title="Settings" subtitle="How DevDock finds, runs and shows your projects" />
 
-      <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-xl items-start">
-        <SettingsTabs groups={navGroups} active={activeTab} onChange={setActiveTab} />
+      <SettingsTabs groups={navGroups} active={activeTab} onChange={setActiveTab} />
 
-        <div className="md:col-start-2 flex flex-col gap-xl min-w-0">
+      <div className="flex flex-col gap-xl min-w-0 max-w-[900px] w-full">
           {!settings ? (
             <div className="flex items-center gap-2 text-on-surface-variant font-body-sm">
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -161,7 +154,6 @@ export default function Settings() {
               )}
             </>
           )}
-        </div>
       </div>
 
       <SettingsFooter saving={saving} isDirty={isDirty} message={message} onSave={save} onReset={reset} />

@@ -1,71 +1,22 @@
 import { useState, useMemo, useEffect } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useProjects } from "../context/ProjectsContext";
 import ProjectTree from "../components/project/ProjectTree";
 import ProjectGrid from "../components/project/ProjectGrid";
-import ProjectHero, { ProjectView } from "../components/project/ProjectHero";
+import PageHeader from "../components/ui/PageHeader";
+import WorkspaceDialog from "../components/project/WorkspaceDialog";
+import { useWorkspaces } from "../context/WorkspacesContext";
+import { buildCovers } from "../utils/workspaces";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 import type { SortKey } from "../components/ui/searchOptions";
-import { FolderX, Sparkles } from "../components/ui/icons";
+import { FolderX, LayoutGrid, ListTree, Play, RefreshCw, Square, ArrowUp, ArrowDown } from "../components/ui/icons";
 import { useToast } from "../components/ui/Toast";
 import type { AppSettings, Project } from "../types";
 
 type Filter = "all" | "running" | "stopped";
-
-function SkeletonCard() {
-  return (
-    <div className="rounded-xl border border-outline-variant bg-surface-container-low p-lg flex flex-col gap-md animate-pulse">
-      <div className="flex items-start justify-between gap-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-lg bg-surface-container-high" />
-          <div className="flex flex-col gap-2">
-            <div className="h-4 w-28 bg-surface-container-high rounded" />
-            <div className="h-3 w-20 bg-surface-container-high rounded" />
-          </div>
-        </div>
-        <div className="h-5 w-16 bg-surface-container-high rounded-full" />
-      </div>
-      <div className="flex gap-2">
-        <div className="h-5 w-14 bg-surface-container-high rounded-md" />
-        <div className="h-5 w-14 bg-surface-container-high rounded-md" />
-      </div>
-      <div className="grid grid-cols-2 gap-md">
-        <div className="flex flex-col gap-2">
-          <div className="h-3 w-10 bg-surface-container-high rounded" />
-          <div className="h-1.5 bg-surface-container-high rounded-full" />
-        </div>
-        <div className="flex flex-col gap-2">
-          <div className="h-3 w-10 bg-surface-container-high rounded" />
-          <div className="h-1.5 bg-surface-container-high rounded-full" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SkeletonSection() {
-  return (
-    <div className="flex flex-col gap-lg">
-      <div className="flex items-center gap-3">
-        <div className="w-8 h-8 rounded-lg bg-surface-container-high animate-pulse" />
-        <div className="w-8 h-8 rounded-lg bg-surface-container-high animate-pulse" />
-        <div className="flex flex-col gap-2 flex-1">
-          <div className="h-4 w-32 bg-surface-container-high rounded animate-pulse" />
-          <div className="h-3 w-24 bg-surface-container-high rounded animate-pulse" />
-        </div>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter">
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-      </div>
-    </div>
-  );
-}
+type ProjectView = "grid" | "tree";
 
 export default function Project() {
   const { projects, loading, health, loadProjects, startProject, stopProject, restartProject, installDeps, startAll, stopAll } =
@@ -78,6 +29,10 @@ export default function Project() {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [view, setView] = useState<ProjectView>("grid");
   const [confirmStopAll, setConfirmStopAll] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const { workspaces, save, remove } = useWorkspaces();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
   const [sequences, setSequences] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
@@ -101,42 +56,73 @@ export default function Project() {
     }
   };
 
+  const covers = useMemo(() => buildCovers(projects, workspaces), [projects, workspaces]);
+  const cover = covers.find((c) => c.key === (params.get("ws") ?? "")) ?? covers[0];
+  const members = cover.services;
+
   const frameworks = useMemo(
-    () => [...new Set(projects.map((p) => p.framework))].sort((a, b) => a.localeCompare(b)),
-    [projects]
+    () => [...new Set(members.map((p) => p.framework))].sort((a, b) => a.localeCompare(b)),
+    [members]
   );
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase();
+    const q = search.trim().toLowerCase();
     const byId = new Map(projects.map((p) => [p.id, p]));
-    const matches = (p: Project) =>
-      p.name.toLowerCase().includes(q) ||
-      p.framework.toLowerCase().includes(q) ||
-      p.group.toLowerCase().includes(q);
-    // A matching workspace brings the services inside it along.
-    const matchesWithParents = (p: Project): boolean => {
-      if (matches(p)) return true;
+    // A search for a monorepo's name brings the services inside it along.
+    const matches = (p: Project): boolean => {
+      const own = [p.name, p.framework, p.group, p.port == null ? "" : String(p.port)];
+      if (own.some((v) => v.toLowerCase().includes(q))) return true;
       const parent = p.parent_id ? byId.get(p.parent_id) : undefined;
-      return parent ? matchesWithParents(parent) : false;
+      return parent ? matches(parent) : false;
     };
-    return projects.filter((p) => {
-      const matchesSearch = matchesWithParents(p);
-      const matchesFilter =
-        filter === "all" ||
-        (filter === "running" && (p.status === "running" || p.status === "partial")) ||
-        (filter === "stopped" && p.status === "stopped");
-      const matchesFramework = framework === "all" || p.framework === framework;
-      return matchesSearch && matchesFilter && matchesFramework;
-    });
-  }, [projects, search, filter, framework]);
+    return members.filter(
+      (p) =>
+        matches(p) &&
+        (filter === "all" || (filter === "running") === (p.status === "running")) &&
+        (framework === "all" || p.framework === framework)
+    );
+  }, [projects, members, search, filter, framework]);
 
   const sorted = useMemo(() => {
-    return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
-  }, [filtered]);
+    const value = (p: Project): string | number => {
+      switch (sort) {
+        case "group":
+          return p.group;
+        case "framework":
+          return p.framework;
+        case "port":
+          return p.port ?? Number.MAX_SAFE_INTEGER;
+        case "status":
+          return p.status === "running" ? 0 : 1;
+        default:
+          return p.name;
+      }
+    };
+    const sign = sortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      const x = value(a);
+      const y = value(b);
+      const order = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+      return sign * (order || a.name.localeCompare(b.name));
+    });
+  }, [filtered, sort, sortDir]);
 
-  const services = projects.filter((p) => p.kind === "service");
-  const runningCount = services.filter((p) => p.status === "running").length;
-  const stoppedCount = services.length - runningCount;
+  // The tree view nests services under their monorepos, so it needs those too.
+  const treeProjects = useMemo(() => {
+    const byId = new Map(projects.map((p) => [p.id, p]));
+    const keep = new Map(filtered.map((p) => [p.id, p]));
+    for (const p of filtered) {
+      for (let up = p.parent_id; up && byId.has(up); up = byId.get(up)!.parent_id) keep.set(up, byId.get(up)!);
+    }
+    return [...keep.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [projects, filtered]);
+
+  const busyPorts = useMemo(
+    () => new Set(projects.filter((p) => p.status === "running" && p.port != null).map((p) => p.port!)),
+    [projects]
+  );
+
+  const runningCount = members.filter((p) => p.status === "running").length;
 
   const handleStart = async (id: string) => {
     const ok = await startProject(id);
@@ -204,13 +190,23 @@ export default function Project() {
     }
   };
   const handleStartAll = async () => {
-    const ok = await startAll();
-    if (!ok) toast("error", "Failed to start all projects");
+    if (cover.kind === "all") {
+      if (!(await startAll())) toast("error", "Failed to start all projects");
+      return;
+    }
+    for (const p of members.filter((m) => m.status !== "running" && !m.is_root_script)) {
+      if (!(await startProject(p.id))) toast("error", `Failed to start ${p.name}`);
+    }
   };
   const handleStopAll = async () => {
     setConfirmStopAll(false);
-    const ok = await stopAll();
-    if (!ok) toast("error", "Failed to stop all projects");
+    if (cover.kind === "all") {
+      if (!(await stopAll())) toast("error", "Failed to stop all projects");
+      return;
+    }
+    for (const p of members.filter((m) => m.status === "running")) {
+      if (!(await stopProject(p.id))) toast("error", `Failed to stop ${p.name}`);
+    }
   };
 
   // Starting or stopping a workspace already covers everything inside it.
@@ -225,7 +221,7 @@ export default function Project() {
 
   const startGroup = async (group: string) => {
     const targets = withoutNested(
-      filtered.filter((p) => p.group === group && p.status === "stopped" && !p.is_root_script)
+      treeProjects.filter((p) => p.group === group && p.status === "stopped" && !p.is_root_script)
     );
     for (const p of targets) {
       if (!(await startProject(p.id))) toast("error", `Failed to start ${p.name}`);
@@ -233,7 +229,7 @@ export default function Project() {
   };
   const stopGroup = async (group: string) => {
     const targets = withoutNested(
-      filtered.filter((p) => p.group === group && (p.status === "running" || p.status === "partial"))
+      treeProjects.filter((p) => p.group === group && (p.status === "running" || p.status === "partial"))
     );
     for (const p of targets) {
       if (!(await stopProject(p.id))) toast("error", `Failed to stop ${p.name}`);
@@ -251,82 +247,149 @@ export default function Project() {
   };
 
   return (
-    <div className="flex flex-col gap-xl">
-      <ProjectHero
-        stats={{
-          total: services.length,
-          running: runningCount,
-          stopped: stoppedCount,
-          frameworks: new Set(services.map((p) => p.framework)).size,
-        }}
-        search={search}
-        onSearchChange={setSearch}
-        filter={filter}
-        onFilterChange={setFilter}
-        frameworks={frameworks}
-        framework={framework}
-        onFrameworkChange={setFramework}
-        sort={sort}
-        onSortChange={setSort}
-        sortDir={sortDir}
-        onSortDirChange={setSortDir}
-        view={view}
-        onViewChange={setView}
-        onRefresh={loadProjects}
-        onStartAll={handleStartAll}
-        onStopAll={() => setConfirmStopAll(true)}
-        sequences={Object.keys(sequences)}
-        onRunSequence={runSequence}
-      />
+    <div className="flex flex-col gap-3">
+      <PageHeader title={cover.name} subtitle={`${members.length} projects, ${runningCount} running`}>
+        {cover.projectId && (
+          <Link to={`/project/${encodeURIComponent(cover.projectId)}`} className="btn">
+            Open monorepo
+          </Link>
+        )}
+        {cover.kind === "custom" && (
+          <button type="button" className="btn" onClick={() => setEditing(true)}>
+            Edit workspace
+          </button>
+        )}
+        <input
+          type="search"
+          aria-label="Search projects"
+          placeholder="Search name, port or framework"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="field w-60"
+        />
+      </PageHeader>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn btn-primary" onClick={handleStartAll}>
+          <Play className="w-3.5 h-3.5" />
+          Start all
+        </button>
+        <button type="button" className="btn" onClick={() => setConfirmStopAll(true)} disabled={runningCount === 0}>
+          <Square className="w-3.5 h-3.5" />
+          Stop all
+        </button>
+        <button type="button" className="btn" onClick={loadProjects}>
+          <RefreshCw className="w-3.5 h-3.5" />
+          Rescan
+        </button>
+        <select aria-label="Framework" className="field" value={framework} onChange={(e) => setFramework(e.target.value)}>
+          <option value="all">All frameworks</option>
+          {frameworks.map((f) => (
+            <option key={f} value={f}>{f}</option>
+          ))}
+        </select>
+        <select aria-label="Status" className="field" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
+          <option value="all">All status</option>
+          <option value="running">Running</option>
+          <option value="stopped">Stopped</option>
+        </select>
+        {Object.keys(sequences).length > 0 && (
+          <select aria-label="Run a sequence" className="field" value="" onChange={(e) => e.target.value && runSequence(e.target.value)}>
+            <option value="">Run a sequence</option>
+            {Object.keys(sequences).map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        )}
+        <span className="flex-1" />
+        {view === "grid" && (
+          <>
+            <select aria-label="Sort by" className="field" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+              <option value="name">Sort: name</option>
+              <option value="status">Sort: status</option>
+              <option value="framework">Sort: framework</option>
+              <option value="port">Sort: port</option>
+              <option value="group">Sort: group</option>
+            </select>
+            <button
+              type="button"
+              className="btn w-8 !px-0"
+              aria-label={sortDir === "asc" ? "Ascending. Switch to descending" : "Descending. Switch to ascending"}
+              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+            >
+              {sortDir === "asc" ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+            </button>
+          </>
+        )}
+        <span className="flex gap-0.5 p-0.5 rounded-[7px] border border-outline-variant bg-surface-container-low">
+          {([["grid", LayoutGrid, "Grid view"], ["tree", ListTree, "List view"]] as const).map(([id, Icon, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-label={label}
+              aria-pressed={view === id}
+              title={label}
+              onClick={() => setView(id)}
+              className={`icon-btn ${view === id ? "!bg-primary/15 !text-primary" : ""}`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </button>
+          ))}
+        </span>
+      </div>
 
       {loading ? (
-        <div className="flex flex-col gap-xl">
-          <SkeletonSection />
-          <SkeletonSection />
-        </div>
+        <p className="text-sm text-on-surface-variant">Scanning projects...</p>
       ) : filtered.length === 0 ? (
-        <div className="relative overflow-hidden rounded-2xl border border-outline-variant bg-surface-container-low py-20 px-lg">
-          <div className="pointer-events-none absolute -top-20 right-1/4 w-72 h-72 rounded-full bg-primary/10 blur-3xl animate-blob" />
-          <div className="pointer-events-none absolute -bottom-20 left-1/4 w-72 h-72 rounded-full bg-tertiary/10 blur-3xl animate-blob-delayed" />
-          <div className="relative flex flex-col items-center justify-center text-center">
-            <div className="relative flex items-center justify-center w-16 h-16 rounded-2xl bg-surface-container-high border border-outline-variant mb-4">
-              <FolderX className="w-7 h-7 text-on-surface-variant" />
-              <span className="absolute -top-1.5 -right-1.5 flex items-center justify-center w-6 h-6 rounded-full bg-primary/15 text-primary border border-primary/20">
-                <Sparkles className="w-3.5 h-3.5" />
-              </span>
-            </div>
-            <h2 className="font-headline-md text-headline-md text-on-surface font-bold">No projects found</h2>
-            <p className="font-body-sm text-body-sm text-on-surface-variant mt-1 max-w-sm">
-              Try adjusting your search or filter, or add a scan directory in settings to discover new projects.
-            </p>
-          </div>
+        <div className="panel flex flex-col items-center gap-2 py-16 text-center">
+          <FolderX className="w-7 h-7 text-on-surface-variant" />
+          <h2 className="text-base font-semibold">No projects found</h2>
+          <p className="max-w-sm text-sm text-on-surface-variant">
+            Try another search or filter, or add a scan directory in Settings.
+          </p>
         </div>
       ) : view === "grid" ? (
-        <ProjectGrid projects={sorted} health={health} sortKey={sort} sortDir={sortDir} {...gridHandlers} />
+        <ProjectGrid projects={sorted} health={health} busyPorts={busyPorts} {...gridHandlers} />
       ) : (
-        <ProjectTree
-          projects={sorted}
-          health={health}
-          sortKey={sort}
-          sortDir={sortDir}
-          onStart={handleStart}
-          onStop={handleStop}
-          onRestart={handleRestart}
-          onInstallDeps={handleInstallDeps}
-          onSetEntryFile={handleSetEntryFile}
-          onStartGroup={startGroup}
-          onStopGroup={stopGroup}
-        />
+        <ProjectTree projects={treeProjects} health={health} sortKey={sort} sortDir={sortDir} {...gridHandlers} />
       )}
 
       <ConfirmDialog
         open={confirmStopAll}
-        title="Stop all servers?"
-        message={`This will terminate all running development servers (${runningCount} running).`}
+        title={`Stop all servers in ${cover.name}?`}
+        message={`This stops ${runningCount} running ${runningCount === 1 ? "server" : "servers"}.`}
         confirmLabel="Stop All"
         onConfirm={handleStopAll}
         onCancel={() => setConfirmStopAll(false)}
       />
+
+      {editing && cover.kind === "custom" && (
+        <WorkspaceDialog
+          editing={cover.name}
+          initialIds={workspaces[cover.name] ?? []}
+          projects={projects.filter((p) => p.kind === "service")}
+          takenNames={Object.keys(workspaces)}
+          onClose={() => setEditing(false)}
+          onDelete={async () => {
+            try {
+              await remove(cover.name);
+              setEditing(false);
+              navigate("/project");
+            } catch (e) {
+              toast("error", `Couldn't delete the workspace: ${e}`);
+            }
+          }}
+          onSave={async (name, ids) => {
+            try {
+              await save(name, ids, cover.name);
+              setEditing(false);
+              navigate(`/project?ws=${encodeURIComponent(`ws:${name}`)}`);
+            } catch (e) {
+              toast("error", `Couldn't save the workspace: ${e}`);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
