@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useProjects } from "../../context/ProjectsContext";
@@ -8,7 +8,7 @@ import type { ProcessMetric } from "../../hooks/useProcessMetrics";
 import Button from "../ui/Button";
 import FrameworkIcon from "../ui/FrameworkIcon";
 import { useToast } from "../ui/Toast";
-import { formatLogTime } from "../../utils/logs";
+import { formatLogTime, logLevelClass } from "../../utils/logs";
 import {
   ArrowDown,
   ArrowLeft,
@@ -59,18 +59,6 @@ function linkify(text: string, cls: string) {
       </span>
     )
   );
-}
-
-function logColorClass(stream: string, msg: string) {
-  const lower = msg.toLowerCase();
-  if (stream === "stderr") return "text-rose-400";
-  if (lower.includes("error") || lower.includes("failed")) return "text-rose-400";
-  if (lower.includes("warn")) return "text-amber-400";
-  if (lower.includes("ready") || lower.includes("local:") || lower.includes("localhost")) {
-    return "text-emerald-400";
-  }
-  if (lower.includes("vite") || lower.includes("npm")) return "text-sky-400";
-  return "text-slate-300";
 }
 
 function formatMemCompact(bytes: number) {
@@ -130,7 +118,7 @@ function MiniChart({ values, max, color }: { values: number[]; max: number; colo
 function WorkspaceStatusPill({ project }: { project: Project }) {
   if (project.status === "running") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-emerald-700/30 bg-emerald-900/10 text-emerald-400 font-code-sm text-[10px] font-medium uppercase tracking-wider">
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-emerald-700/30 bg-emerald-900/10 text-emerald-700 dark:text-emerald-400 font-code-sm text-[10px] font-medium uppercase tracking-wider">
         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 status-pulse" />
         Running
       </span>
@@ -138,14 +126,14 @@ function WorkspaceStatusPill({ project }: { project: Project }) {
   }
   if (project.status === "partial") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-amber-600/30 bg-amber-900/10 text-amber-400 font-code-sm text-[10px] font-medium uppercase tracking-wider">
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-amber-600/30 bg-amber-900/10 text-amber-700 dark:text-amber-400 font-code-sm text-[10px] font-medium uppercase tracking-wider">
         <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
         Partial
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-zinc-500/30 bg-zinc-500/10 text-zinc-400 font-code-sm text-[10px] font-medium uppercase tracking-wider">
+    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-zinc-500/30 bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 font-code-sm text-[10px] font-medium uppercase tracking-wider">
       <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
       Stopped
     </span>
@@ -233,6 +221,15 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
   const handleCopyLogs = async () => {
     await navigator.clipboard.writeText(filteredLogs.map((l) => l.message).join("\n"));
     toast("success", "Logs copied to clipboard");
+  };
+
+  const clearLogs = async () => {
+    try {
+      await invoke("clear_logs", { ids: serviceIds });
+      setLogs([]);
+    } catch (err) {
+      toast("error", `Failed to clear logs: ${err}`);
+    }
   };
 
   // ---- actions ----
@@ -329,7 +326,7 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
     return (
       <div className="flex flex-col h-full min-h-0">
         {header}
-        <section className="flex flex-col flex-1 min-h-0 bg-[#060e20] border border-outline-variant rounded-lg overflow-hidden">
+        <section className="flex flex-col flex-1 min-h-0 bg-zinc-950 border border-outline-variant rounded-lg overflow-hidden">
           {logHeader()}
           {logBody()}
         </section>
@@ -381,9 +378,9 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
                     />
                   )}
                   <div className="absolute left-[22px] top-[18px] w-4 h-px bg-outline-variant" />
-                  <div
-                    className="flex items-center gap-3 min-w-0 cursor-pointer"
-                    onClick={() => navigate(`/project/${encodeURIComponent(svc.id)}`)}
+                  <Link
+                    to={`/project/${encodeURIComponent(svc.id)}`}
+                    className="flex items-center gap-3 min-w-0 rounded"
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -404,9 +401,9 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
                         <span className="font-code-sm text-[10px] text-on-surface-variant">PID {svc.pid}</span>
                       )
                     )}
-                  </div>
+                  </Link>
                   <div className="flex items-center gap-4 ml-auto">
-                    <div className="hidden group-hover:flex items-center gap-1 mr-1">
+                    <div className="hidden group-hover:flex group-focus-within:flex items-center gap-1 mr-1">
                       {isRunning ? (
                         <>
                           <button
@@ -513,7 +510,7 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
       </div>
 
       {/* Live logs */}
-      <section className="flex flex-col flex-1 min-h-[240px] bg-[#060e20] border border-outline-variant rounded-lg overflow-hidden">
+      <section className="flex flex-col flex-1 min-h-[240px] bg-zinc-950 border border-outline-variant rounded-lg overflow-hidden">
         {logHeader()}
         {logBody()}
       </section>
@@ -569,7 +566,7 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
             <Copy className="h-3.5 w-3.5" />
           </button>
           <button
-            onClick={() => setLogs([])}
+            onClick={clearLogs}
             title="Clear"
             className="w-7 h-7 flex items-center justify-center rounded text-on-surface-variant hover:text-rose-400 hover:bg-surface-variant transition-colors"
           >
@@ -593,30 +590,30 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
       <>
         <div className="flex-1 px-md py-2 overflow-y-auto no-scrollbar font-code-sm text-code-sm leading-relaxed break-all">
           {filteredLogs.length === 0 ? (
-            <div className="flex h-32 flex-col items-center justify-center text-on-surface-variant/60 gap-1">
+            <div className="flex h-32 flex-col items-center justify-center text-zinc-400 gap-1">
               <Terminal className="w-5 h-5" />
               <p className="text-[11px] tracking-wide">No logs for this workspace yet.</p>
             </div>
           ) : (
             filteredLogs.map((log, i) => {
               const svcIdx = serviceIds.indexOf(log.project_id);
-              const prefixColor = svcIdx >= 0 ? LOG_PROJECT_COLORS[svcIdx % LOG_PROJECT_COLORS.length] : "text-on-surface-variant";
-              const isErr = log.stream === "stderr" || /error|failed/i.test(log.message);
-              const isWarn = /warn/i.test(log.message);
+              const prefixColor = svcIdx >= 0 ? LOG_PROJECT_COLORS[svcIdx % LOG_PROJECT_COLORS.length] : "text-zinc-400";
+              const isErr = log.level === "error";
+              const isWarn = log.level === "warn";
               return (
                 <div
                   key={i}
-                  className={`flex hover:bg-surface-container/40 px-1 -mx-1 rounded ${
+                  className={`flex hover:bg-zinc-800/40 px-1 -mx-1 rounded ${
                     isErr ? "bg-rose-900/10 border-l-2 border-rose-500" : isWarn ? "bg-amber-900/10 border-l-2 border-amber-500" : ""
                   }`}
                 >
-                  <span className="text-outline w-[72px] flex-shrink-0 select-none">
+                  <span className="text-zinc-400 w-[72px] flex-shrink-0 select-none">
                     {formatLogTime(log.timestamp)}
                   </span>
                   <span className={`${prefixColor} w-[64px] flex-shrink-0 select-none`}>
                     [{log.project_name ?? log.project_id}]
                   </span>
-                  <span className="flex-1">{linkify(log.message, logColorClass(log.stream, log.message))}</span>
+                  <span className="flex-1">{linkify(log.message, logLevelClass(log.level))}</span>
                 </div>
               );
             })

@@ -5,7 +5,8 @@ import type { HealthStatus, Project, ResourceStats } from "../../types";
 import { compactMemory } from "../../utils/format";
 import { countServices } from "../../utils/projects";
 import ProjectRow from "./ProjectRow";
-import { ChevronRight, Folder, Play, RefreshCw, Square, Terminal } from "../ui/icons";
+import WorkspaceActions from "./WorkspaceActions";
+import { ChevronRight, Folder, Terminal } from "../ui/icons";
 
 export interface TreeHandlers {
   onStart: (id: string) => Promise<void>;
@@ -88,10 +89,13 @@ export default function WorkspaceNode({
           <span className="w-20 text-right">{runningCount}/{totalSvc} svcs</span>
           <span className="w-16 text-right">{hasStats ? `C:${cpu.toFixed(0)}%` : "-"}</span>
           <span className="w-16 text-right">{hasStats ? `M:${compactMemory(mem)}` : "-"}</span>
-          <div className="flex items-center gap-1 ml-4 w-[130px] justify-end opacity-0 group-hover:opacity-100 transition-opacity">
-            <button className="hover:text-tertiary" title="Start" onClick={() => handlers.onStart(project.id)}>
-              <Play className="w-[16px] h-[16px]" />
-            </button>
+          <div className="flex items-center gap-1 ml-4 w-[150px] justify-end">
+            <WorkspaceActions
+              project={project}
+              onStart={handlers.onStart}
+              onStop={handlers.onStop}
+              onRestart={handlers.onRestart}
+            />
             <div className="w-px h-3 bg-outline-variant mx-1" />
             <button className="hover:text-primary" title="Open Folder" onClick={openFolder}>
               <Folder className="w-[16px] h-[16px]" />
@@ -127,13 +131,13 @@ export default function WorkspaceNode({
           <span className="w-20 text-right">{runningCount}/{totalSvc} svcs</span>
           <span className="w-16 text-right">{hasStats ? `C:${cpu.toFixed(0)}%` : "-"}</span>
           <span className="w-16 text-right">{hasStats ? `M:${compactMemory(mem)}` : "-"}</span>
-          <div className="flex items-center gap-1 ml-4 w-[130px] justify-end opacity-0 group-hover:opacity-100 transition-opacity">
-            <button className="hover:text-tertiary" title="Restart all" onClick={() => handlers.onRestart(project.id)}>
-              <RefreshCw className="w-[16px] h-[16px]" />
-            </button>
-            <button className="hover:text-error" title="Stop all" onClick={() => handlers.onStop(project.id)}>
-              <Square className="w-[16px] h-[16px]" />
-            </button>
+          <div className="flex items-center gap-1 ml-4 w-[150px] justify-end">
+            <WorkspaceActions
+              project={project}
+              onStart={handlers.onStart}
+              onStop={handlers.onStop}
+              onRestart={handlers.onRestart}
+            />
             <div className="w-px h-3 bg-outline-variant mx-1" />
             <button className="hover:text-primary" title="Open Folder" onClick={openFolder}>
               <Folder className="w-[16px] h-[16px]" />

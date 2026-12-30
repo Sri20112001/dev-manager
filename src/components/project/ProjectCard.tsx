@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import type { HealthStatus, Project } from "../../types";
 import { compactMemory } from "../../utils/format";
@@ -71,7 +71,8 @@ const ProjectCard = memo(function ProjectCard({
   const ready = health === "ready";
   const isWebServer = project.service_type === "web_server";
 
-  const openDetail = () => navigate(`/project/${encodeURIComponent(project.id)}`);
+  const detailPath = `/project/${encodeURIComponent(project.id)}`;
+  const openDetail = () => navigate(detailPath);
   const openUrl = () => project.port && invoke("open_url", { url: `http://localhost:${project.port}` });
 
   const cpuPct = cpu ?? 0;
@@ -118,7 +119,13 @@ const ProjectCard = memo(function ProjectCard({
             </div>
             <div className="min-w-0">
               <h3 className="font-body-md text-body-md text-on-surface font-semibold truncate group-hover:text-primary transition-colors">
-                {project.name}
+                <Link
+                  to={detailPath}
+                  onClick={(e) => e.stopPropagation()}
+                  className="rounded"
+                >
+                  {project.name}
+                </Link>
               </h3>
               <p className="font-label-caps text-[10px] uppercase text-on-surface-variant truncate">
                 {project.group} · {project.framework}

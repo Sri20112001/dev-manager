@@ -309,18 +309,27 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
+lazy_static::lazy_static! {
+    /// Reports of nothing going wrong: "0 errors", "no warnings", "errors: 0".
+    static ref NO_PROBLEMS: regex::Regex = regex::Regex::new(
+        r"(?i)\b(?:0|no|zero|without(?: any)?)\s+(?:\w+\s+)?(?:errors?|warnings?|exceptions?|failures?|failed)\b|\b(?:errors?|warnings?|exceptions?|failures?|failed)\s*[:=]\s*0\b"
+    ).unwrap();
+    /// Error words, but not inside a path or file name such as `/error-page` or `error.tsx`.
+    static ref ERROR_WORDS: regex::Regex = regex::Regex::new(
+        r"(?i)(?:^|[^\w./\\-])\w*(?:error|exception)s?(?:[^\w./\\-]|\.\s|\.?$)|\berr!|\b(?:failed|fatal|panic|panicked|econnrefused|unhandled|traceback)\b"
+    ).unwrap();
+    static ref WARN_WORDS: regex::Regex = regex::Regex::new(r"(?i)\bwarn(?:ings?)?\b|\w+warning\b").unwrap();
+}
+
 pub fn classify_level(stream: &str, message: &str) -> LogLevel {
-    let lower = message.to_lowercase();
-    for kw in ["error", "failed", "fatal", "exception", "panic", "econnrefused", "unhandled", "traceback"] {
-        if lower.contains(kw) {
-            return LogLevel::Error;
-        }
+    let text = NO_PROBLEMS.replace_all(message, " ");
+    if ERROR_WORDS.is_match(&text) {
+        return LogLevel::Error;
     }
-    for kw in ["warn", "warning"] {
-        if lower.contains(kw) {
-            return LogLevel::Warn;
-        }
+    if WARN_WORDS.is_match(&text) {
+        return LogLevel::Warn;
     }
+    let lower = text.to_lowercase();
     for kw in ["ready", "success", "compiled", "started", "listening", "local:", "localhost", "running on"] {
         if lower.contains(kw) {
             return LogLevel::Success;
@@ -359,6 +368,14 @@ pub fn get_logs(project_id: &str) -> Vec<LogEntry> {
     logs.get(project_id)
         .map(|q| q.iter().cloned().collect())
         .unwrap_or_default()
+}
+
+pub fn clear_logs(ids: Option<&[String]>) {
+    let mut logs = PROJECT_LOGS.lock().unwrap();
+    match ids {
+        Some(ids) => logs.retain(|id, _| !ids.contains(id)),
+        None => logs.clear(),
+    }
 }
 
 pub fn get_all_logs() -> Vec<LogEntry> {
@@ -1442,6 +1459,34 @@ mod tests {
         assert_eq!(json["id"], "a8f41c2e7b913a42");
         assert_eq!(json["kind"], "service");
         assert_eq!(json["service_type"], "web_server");
+    }
+
+    #[test]
+    fn log_levels_ignore_reports_of_no_errors() {
+        let level = |m: &str| classify_level("stdout", m);
+        for m in [
+            "Found 0 errors. Watching for file changes.",
+            "12 passed, 0 failed",
+            "Errors: 0",
+            "GET /error-page 200",
+            "compiled src/error.tsx",
+        ] {
+            assert_ne!(level(m), LogLevel::Error, "{m}");
+        }
+        for m in [
+            "Error: boom",
+            "TypeError: x is undefined",
+            "Found 2 errors.",
+            "npm ERR! code 1",
+            "[error] port in use",
+            "An unexpected error.",
+            "Build failed",
+            "Found 0 warnings and 3 errors",
+        ] {
+            assert_eq!(level(m), LogLevel::Error, "{m}");
+        }
+        assert_eq!(level("0 warnings"), LogLevel::Info);
+        assert_eq!(level("(node:1) DeprecationWarning: x"), LogLevel::Warn);
     }
 
     #[test]
