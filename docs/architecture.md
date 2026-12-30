@@ -50,7 +50,7 @@ The orchestrator and Tauri integration layer:
 - Output streaming: spawns reader threads per child process that append to logs and emit `process-log` events.
 - Notifications on process exit and install completion.
 - System tray menu (`build_tray`) and left-click-to-show behavior.
-- Global shortcut `Ctrl+Shift+S` to show the main window.
+- Global shortcut (`settings.global_shortcut`, default `Ctrl+Alt+D`) to show the main window.
 - Single-instance plugin: a second launch focuses the existing window.
 - Resource stats polling via `sysinfo`.
 - On app exit (`RunEvent::Exit`), all running projects are killed.
@@ -104,7 +104,8 @@ Mirrors the Rust serde structs: `Project`, `LogEntry`, `AppSettings`, `ProjectOv
 | `process-log` | `{ project, stream, message, timestamp }` | One line of stdout/stderr. |
 | `process-started` | `{ project, pid, port, timestamp }` | Project launched. |
 | `process-exited` | `{ project, timestamp }` | Project process ended. |
-| `install-started` / `install-finished` | `{ project, timestamp }` | Dependency install lifecycle. |
+| `install-started` | `{ project_id, project_name, timestamp }` | Dependency install began. |
+| `task-finished` | `{ project_id, project_name, task, label, exit_code, timestamp }` | An install, script or quick command ended. |
 | `settings-changed` | `()` | Settings were saved. |
 
 ## Persistence (`app_data_dir`)

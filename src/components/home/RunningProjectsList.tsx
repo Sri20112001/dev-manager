@@ -1,11 +1,17 @@
 import { Link } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
-import type { Project } from "../../types";
-import Badge from "../ui/Badge";
+import type { HealthStatus, Project } from "../../types";
 import FrameworkIcon from "../ui/FrameworkIcon";
+import StatusBadge from "../project/StatusBadge";
 import { Zap, Moon, ExternalLink, ChevronRight } from "../ui/icons";
 
-export default function RunningProjectsList({ running }: { running: Project[] }) {
+export default function RunningProjectsList({
+  running,
+  health,
+}: {
+  running: Project[];
+  health: Record<string, HealthStatus>;
+}) {
   return (
     <div className="bg-surface-container-low border border-outline-variant rounded-xl overflow-hidden">
       <div className="flex items-center justify-between px-lg py-sm bg-surface-container border-b border-outline-variant">
@@ -57,9 +63,7 @@ export default function RunningProjectsList({ running }: { running: Project[] })
                       <ExternalLink className="w-3.5 h-3.5" />
                     </button>
                   ) : (
-                    <Badge tone="warn" dot>
-                      Starting
-                    </Badge>
+                    <StatusBadge project={p} health={health[p.id]} />
                   )}
                 </span>
                 <ChevronRight className="w-4 h-4 shrink-0 text-on-surface-variant group-hover:text-primary transition-colors" />

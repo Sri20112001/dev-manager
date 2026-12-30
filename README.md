@@ -1,6 +1,6 @@
 # DevDock
 
-DevDock is a cross-platform desktop app built with [Tauri 2](https://tauri.app/) and [React 19](https://react.dev/). It scans local directories for development projects (Node, Tauri desktop apps, Python/FastAPI, Go, Rust), detects their framework and dev script, resolves a port, and lets the user **launch, stop, restart, monitor, and log** their dev servers from a single, tray-friendly dashboard — including live per-process resource monitoring and GPU utilization.
+DevDock is a Windows-first desktop app (it also builds on Linux and macOS, where it is less tested) built with [Tauri 2](https://tauri.app/) and [React 19](https://react.dev/). It scans local directories for development projects (Node, Tauri desktop apps, Python/FastAPI, Go, Rust), detects their framework and dev script, resolves a port, and lets the user **launch, stop, restart, monitor, and log** their dev servers from a single, tray-friendly dashboard — including live per-process resource monitoring and GPU utilization.
 
 > This README doubles as a self-contained engineering context document. It is kept in sync with the codebase so it can be used as reference context for AI assistants.
 
@@ -16,7 +16,7 @@ DevDock is a cross-platform desktop app built with [Tauri 2](https://tauri.app/)
   - **Live resource charts** — rolling CPU / memory / GPU-utilization sparklines.
   - **Live log console** with follow/auto-scroll, copy, and clear (`stdout`/`stderr`, ANSI-stripped).
   - Per-project **overrides** for dev script, port, environment variables, **entry file**, and **custom run command**.
-- **Workspaces & services** — a directory with runnable descendants but no runnable project of its own becomes a *workspace* orchestration node; starting/stopping/restarting it cascades to all nested services. Its status is derived from children (`running` / `partial` / `stopped`).
+- **Workspaces & services** — a directory with runnable descendants becomes a *workspace* orchestration node; starting/stopping/restarting it cascades to all nested services. If the directory has a dev script of its own, it is listed inside as `<name> (root)`; starting the workspace leaves that one alone, because it usually starts the other services itself. Its status is derived from children (`running` / `partial` / `stopped`).
 - **Component detection** — Node projects can carry Go→WebAssembly child components (e.g. Ai-Studio's `go/` wasm build), surfaced as a `components` list on the project.
 - **Language support**:
   - Node/npm projects (Vite, Next.js, CRA, Express, React, …) → `npm run <script>`
@@ -28,7 +28,7 @@ DevDock is a cross-platform desktop app built with [Tauri 2](https://tauri.app/)
 - **GPU monitoring** — global GPU utilization/VRAM (via `nvidia-smi`) with a Windows performance-counter fallback, and per-PID GPU utilization attributed to running projects (particularly useful for Python workloads).
 - **Settings** — configure scan directories, exclude folders, static port mappings, per-project overrides, auto-start projects, theme (light/dark) + accent color presets, and launch-at-login.
 - **System tray** — start all / stop all / show / quit from the tray menu; left-click the icon to focus the window.
-- **Global shortcut** — `Ctrl+Shift+S` shows/focuses the window from anywhere (works via single-instance too). In-app shortcuts (all `Ctrl+Shift`): `1` home, `2` logs, `3` settings, `R` refresh, `T` toggle theme, `B` sidebar.
+- **Global shortcut** — `Ctrl+Alt+D` shows/focuses the window from anywhere (change it in Settings → Appearance; works via single-instance too). In-app shortcuts (all `Ctrl+Shift`): `1` home, `2` logs, `3` settings, `R` refresh, `T` toggle theme, `B` sidebar.
 - **Notifications** — alerts when a project starts/stops and when dependency installs finish.
 - **State persistence** — running processes are persisted to `runtime.json` so state survives app restarts; run history is kept in `history.json`.
 
@@ -130,6 +130,7 @@ src-tauri/
 | `service_type` | `"web_server"` \| `"desktop"` \| `"process"` \| `"workspace"` | web_server needs/has a port; desktop = Tauri app (no port); process = CLI/worker (no port) |
 | `parent_id` | string \| null | id of the immediate parent workspace, if nested |
 | `children` | string[] | ids of immediate child nodes (workspaces and services) |
+| `is_root_script` | boolean | the workspace directory's own dev script; bulk starts skip it |
 | `dev_script` | string | detected or overridden dev script (e.g. `dev`, `main:app`, `trunk serve`, `go run .`, `cargo run`) |
 | `run_command` | string | resolved launch command shown in UI |
 | `available_scripts` | string[] | from `package.json` scripts or a single default per runtime |
@@ -242,7 +243,8 @@ All defined in `src-tauri/src/lib.rs` and registered in `invoke_handler`. **All 
 | `process-started` | `{project_id, project_name, pid, port, timestamp}` | Shell (reload projects), ProjectDetail |
 | `process-exited` | `{project_id, project_name, timestamp}` | Shell (reload), ProjectDetail |
 | `install-started` | `{project_id, project_name, timestamp}` | — |
-| `install-finished` | `{project_id, project_name, timestamp}` | ProjectDetail (clears installing + toast) |
+| `task-finished` | `{project_id, project_name, task, label, exit_code, timestamp}` (`task`: `install`, `script`, `command`) | Shell (toast), ProjectDetail (clears installing) |
+| `close-requested` | number of running servers | Shell (asks whether to quit or stay in the tray) |
 | `settings-changed` | `()` | Shell (reload projects) |
 
 ### Frontend routes
@@ -259,7 +261,7 @@ All defined in `src-tauri/src/lib.rs` and registered in `invoke_handler`. **All 
 ## 7. How It Works
 
 ### Project detection (`scanner.rs`)
-Recursive scan (max depth 12) per configured scan directory. A directory becomes a **workspace** when it has runnable descendants but is not itself runnable; otherwise it is a **service**. Each node carries a deterministic `id = project_id_from_path(path)` (FNV-1a 64-bit over the canonicalized, lowercased-on-Windows, trailing-separator-trimmed absolute path).
+Recursive scan (max depth 12) per configured scan directory. A directory becomes a **workspace** when it has runnable descendants; otherwise it is a **service**. A workspace's own runnable script is an extra child service (`is_root_script`, id `<workspace id>-root`). Each node carries a deterministic `id = project_id_from_path(path)` (FNV-1a 64-bit over the canonicalized, lowercased-on-Windows, trailing-separator-trimmed absolute path).
 
 Detection priority for a runnable directory:
 1. **Node/Tauri** — `package.json` with scripts. Tauri apps detected via `src-tauri/` dir, `tauri` npm script, or `@tauri-apps/cli` dep → runtime `tauri`, service_type `desktop`. Otherwise runtime `node`, service_type `web_server`, framework via `detect_framework` (Next.js → Vite → CRA → Express → React → Node).
@@ -282,7 +284,7 @@ Detection priority for a runnable directory:
 Resolved from: CLI flags in the script (`--port`, `--server.port`, `PORT=`) → static `port_mappings[id]` → Vite config `server.port` → known defaults/names. FastAPI defaults `8000`, trunk `8080`. **If the detected port is already open at launch, it auto-increments to a free one and injects `PORT` into the child env.**
 
 ### Process management (`lib.rs`)
-`start_project_internal` builds the OS command per runtime (`cmd /c` on Windows, `CREATE_NO_WINDOW` to suppress console popups):
+`start_project_internal` builds the OS command per runtime (through `shell_command`: `cmd /D /S /C "<line>"` on Windows with `CREATE_NO_WINDOW`, `sh -c` elsewhere):
 - override `start_command` **or** entry-file-derived command → `cmd /c "<cmd>"` (+ `PORT` env)
 - python → `<venv-python> -m uvicorn <script> --host 127.0.0.1 [--port N]`
 - go → `cmd /c go run .`; rust → `cmd /c <script>` (+ `--port` for trunk)
@@ -302,8 +304,10 @@ Background thread (UI never blocks), cached ~2s in `GPU_CACHE`:
 - Fallback (any vendor on Windows): aggregate GPU Engine utilization counters + per-PID attribution to running projects.
 
 ### System integration
+- **Closing the window** quits when nothing is running; otherwise it asks whether to stop the servers and quit, or stay in the tray.
+- **Damaged settings**: an unreadable `settings.json` is kept as `settings.damaged-<time>.json` and reported, never overwritten.
 - **Tray** (`build_tray`): Start All / Stop All / Show / Quit; left-click focuses the window.
-- **Global shortcut**: `Ctrl+Shift+S` shows/focuses the window (also via single-instance).
+- **Global shortcut**: `settings.global_shortcut` (default `Ctrl+Alt+D`, empty = off) shows/focuses the window (also via single-instance).
 - **Auto-start**: on `setup`, loops `settings.auto_start` and starts each id.
 - **Single instance**: a second launch focuses the existing window.
 

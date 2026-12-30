@@ -120,7 +120,8 @@ export default function ProjectTree({
   return (
     <div className="flex flex-col gap-lg">
       {groups.map(([group, items]) => {
-        const active = items.filter(isActiveStatus).length;
+        const services = items.filter((p) => p.kind === "service");
+        const active = services.filter(isActiveStatus).length;
         const open = isOpen(group);
         const roots = items.filter(
           (p) => p.parent_id == null || !items.some((x) => x.id === p.parent_id)
@@ -131,7 +132,7 @@ export default function ProjectTree({
               group={group}
               open={open}
               running={active}
-              total={items.length}
+              total={services.length}
               onToggle={() => toggle(group)}
               onStartGroup={onStartGroup}
               onStopGroup={onStopGroup}

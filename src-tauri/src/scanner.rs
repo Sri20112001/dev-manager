@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -32,6 +32,9 @@ pub struct Project {
     pub parent_id: Option<String>,
     /// Ids of immediate child nodes (workspaces and services).
     pub children: Vec<String>,
+    /// A workspace directory's own dev script, listed as one of its services.
+    /// Bulk starts skip it, because it usually starts the other services itself.
+    pub is_root_script: bool,
     pub dev_script: String,
     pub run_command: String,
     pub available_scripts: Vec<String>,
@@ -128,6 +131,10 @@ pub struct LogEntry {
 lazy_static::lazy_static! {
     pub static ref RUNNING_PROCESSES: Mutex<HashMap<String, RunningProcess>> = Mutex::new(HashMap::new());
     pub static ref SETTINGS: Mutex<AppSettings> = Mutex::new(AppSettings::default());
+    static ref SETTINGS_WARNING: Mutex<Option<String>> = Mutex::new(None);
+    /// The settings file exists but couldn't be read; saving would destroy it.
+    static ref SETTINGS_UNREADABLE: AtomicBool = AtomicBool::new(false);
+    static ref WRITE_LOCK: Mutex<()> = Mutex::new(());
     pub static ref PROJECT_LOGS: Mutex<HashMap<String, VecDeque<LogEntry>>> = Mutex::new(HashMap::new());
     pub static ref RUNNING_RECORDS: Mutex<HashMap<String, RunningRecord>> = Mutex::new(HashMap::new());
     pub static ref LOGS_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
@@ -180,12 +187,9 @@ pub fn load_sessions(path: &PathBuf) {
 }
 
 pub fn save_sessions(path: &PathBuf) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let map = RUN_SESSIONS.lock().unwrap().clone();
     let content = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    std::fs::write(path, &content).map_err(|e| e.to_string())
+    write_atomic(path, &content)
 }
 
 const MAX_LOG_BUFFER: usize = 500;
@@ -260,8 +264,8 @@ pub fn get_logs_dir() -> Option<std::path::PathBuf> {
     LOGS_DIR.lock().unwrap().clone()
 }
 
-pub fn get_free_port(start: u16) -> Option<u16> {
-    (start..=start.saturating_add(200)).find(|p| !is_port_open(*p))
+pub fn get_free_port(start: u16, avoid: &[u16]) -> Option<u16> {
+    (start..=start.saturating_add(200)).find(|p| !avoid.contains(p) && !is_port_open(*p))
 }
 
 pub fn now_ts() -> f64 {
@@ -371,8 +375,14 @@ pub fn set_running_record(project_id: &str, record: RunningRecord) {
         .insert(project_id.to_string(), record);
 }
 
-pub fn remove_running_record(project_id: &str) {
-    RUNNING_RECORDS.lock().unwrap().remove(project_id);
+/// Remove a record if it still belongs to `pid`. Returns whether it did.
+pub fn remove_running_record(project_id: &str, pid: u32) -> bool {
+    let mut records = RUNNING_RECORDS.lock().unwrap();
+    let ours = records.get(project_id).is_some_and(|r| r.pid == pid);
+    if ours {
+        records.remove(project_id);
+    }
+    ours
 }
 
 /// Drop records restored from disk whose PID no longer belongs to the process
@@ -398,12 +408,9 @@ pub fn load_runtime(path: &PathBuf) {
 }
 
 pub fn save_runtime(path: &PathBuf) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let records = running_records();
     let content = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
-    std::fs::write(path, &content).map_err(|e| e.to_string())
+    write_atomic(path, &content)
 }
 
 pub fn record_run(project_id: &str, ts: f64) {
@@ -423,21 +430,24 @@ pub fn load_history(path: &PathBuf) {
 }
 
 pub fn save_history(path: &PathBuf) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let map = RUN_HISTORY.lock().unwrap().clone();
     let content = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    std::fs::write(path, &content).map_err(|e| e.to_string())
+    write_atomic(path, &content)
 }
 
+/// Whether something listens on `port` on this machine. Checks IPv6 as well,
+/// because servers such as Vite may listen only on `::1`.
 pub fn is_port_open(port: u16) -> bool {
-    use std::net::{SocketAddr, TcpStream};
-    let addr = format!("127.0.0.1:{}", port);
-    match addr.parse::<SocketAddr>() {
-        Ok(sa) => TcpStream::connect_timeout(&sa, std::time::Duration::from_secs(1)).is_ok(),
-        Err(_) => false,
-    }
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+    // Loopback answers at once when something is listening. Windows retries a
+    // refused connection for longer than this, so a closed port costs the timeout.
+    let timeout = std::time::Duration::from_millis(250);
+    [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ]
+    .iter()
+    .any(|addr| TcpStream::connect_timeout(addr, timeout).is_ok())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -471,7 +481,7 @@ pub struct AppSettings {
     #[serde(default)]
     pub notes: HashMap<String, String>,
     /// Scan depth below each root dir (0 = only roots, 1 = one level, ...).
-    #[serde(default)]
+    #[serde(default = "default_scan_depth")]
     pub scan_depth: u32,
     /// Group names started on app launch.
     #[serde(default)]
@@ -482,10 +492,21 @@ pub struct AppSettings {
     /// Named run sequences: name → ordered list of project ids to start together.
     #[serde(default)]
     pub sequences: HashMap<String, Vec<String>>,
+    /// System-wide shortcut that shows the window. Empty turns it off.
+    #[serde(default = "default_global_shortcut")]
+    pub global_shortcut: String,
     /// 1 = legacy name-keyed data, 2 = id-keyed (current). Missing key on
     /// read falls back to 1 so old settings.json triggers the v1->v2 migration.
     #[serde(default = "legacy_schema_version")]
     pub schema_version: u32,
+}
+
+fn default_scan_depth() -> u32 {
+    1
+}
+
+fn default_global_shortcut() -> String {
+    "Ctrl+Alt+D".to_string()
 }
 
 fn legacy_schema_version() -> u32 {
@@ -505,7 +526,8 @@ impl Default for AppSettings {
             schema_version: 2,
             muted_notifications: Vec::new(),
             notes: HashMap::new(),
-            scan_depth: 1,
+            scan_depth: default_scan_depth(),
+            global_shortcut: default_global_shortcut(),
             auto_start_groups: Vec::new(),
             quick_commands: HashMap::new(),
             sequences: HashMap::new(),
@@ -513,28 +535,92 @@ impl Default for AppSettings {
     }
 }
 
+/// Load settings from disk. A file that can't be parsed is moved aside, never
+/// overwritten, and the problem is kept for `take_settings_warning`.
 pub fn load_settings(path: &PathBuf) -> AppSettings {
-    if let Ok(content) = std::fs::read_to_string(path) {
-        if let Ok(settings) = serde_json::from_str::<AppSettings>(&content) {
-            let mut s = SETTINGS.lock().unwrap();
-            *s = settings.clone();
-            return settings;
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            SETTINGS_UNREADABLE.store(false, Ordering::Relaxed);
+            let default = AppSettings::default();
+            *SETTINGS.lock().unwrap() = default.clone();
+            return default;
+        }
+        Err(e) => {
+            SETTINGS_UNREADABLE.store(true, Ordering::Relaxed);
+            set_settings_warning(format!(
+                "DevDock couldn't read its settings ({}). Changes can't be saved until {} is readable.",
+                e,
+                path.display()
+            ));
+            return current_settings();
+        }
+    };
+    match serde_json::from_str::<AppSettings>(&content) {
+        Ok(settings) => {
+            SETTINGS_UNREADABLE.store(false, Ordering::Relaxed);
+            *SETTINGS.lock().unwrap() = settings.clone();
+            settings
+        }
+        Err(e) => {
+            let backup = path.with_file_name(format!("settings.damaged-{}.json", now_ts() as u64));
+            let moved = std::fs::rename(path, &backup).is_ok();
+            SETTINGS_UNREADABLE.store(!moved, Ordering::Relaxed);
+            set_settings_warning(if moved {
+                format!(
+                    "The settings file was damaged ({}), so DevDock is using default settings. Your old file was kept at {}.",
+                    e,
+                    backup.display()
+                )
+            } else {
+                format!(
+                    "The settings file {} is damaged ({}). Changes can't be saved until it is fixed or removed.",
+                    path.display(),
+                    e
+                )
+            });
+            let default = AppSettings::default();
+            *SETTINGS.lock().unwrap() = default.clone();
+            default
         }
     }
-    let default = AppSettings::default();
-    let mut s = SETTINGS.lock().unwrap();
-    *s = default.clone();
-    default
 }
 
-pub fn save_settings(path: &PathBuf, settings: &AppSettings) -> Result<(), String> {
+fn set_settings_warning(message: String) {
+    *SETTINGS_WARNING.lock().unwrap() = Some(message);
+}
+
+pub fn take_settings_warning() -> Option<String> {
+    SETTINGS_WARNING.lock().unwrap().take()
+}
+
+/// Write through a temporary file, so a crash mid-write can't leave a
+/// half-written file behind.
+fn write_atomic(path: &std::path::Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    let _guard = WRITE_LOCK.lock().unwrap();
+    let tmp = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    file.write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|e| e.to_string())?;
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+pub fn save_settings(path: &PathBuf, settings: &AppSettings) -> Result<(), String> {
+    if SETTINGS_UNREADABLE.load(Ordering::Relaxed) {
+        return Err(format!(
+            "{} couldn't be read, so it wasn't overwritten",
+            path.display()
+        ));
+    }
     let content = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, &content).map_err(|e| e.to_string())?;
-    let mut s = SETTINGS.lock().unwrap();
-    *s = settings.clone();
+    write_atomic(path, &content)?;
+    *SETTINGS.lock().unwrap() = settings.clone();
     Ok(())
 }
 
@@ -677,22 +763,21 @@ pub fn is_path_excluded(path: &std::path::Path) -> bool {
 }
 
 pub fn detect_framework(pkg: &serde_json::Value) -> String {
-    let deps = pkg
-        .get("dependencies")
-        .or_else(|| pkg.get("devDependencies"))
-        .and_then(|d| d.as_object())
-        .map(|m| m.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
+    let deps: Vec<&String> = ["dependencies", "devDependencies"]
+        .iter()
+        .filter_map(|key| pkg.get(key).and_then(|d| d.as_object()))
+        .flat_map(|m| m.keys())
+        .collect();
 
-    if deps.iter().any(|k| k == "next") {
+    if deps.iter().any(|k| *k == "next") {
         "Next.js".to_string()
-    } else if deps.iter().any(|k| k == "vite") {
+    } else if deps.iter().any(|k| *k == "vite") {
         "Vite".to_string()
-    } else if deps.iter().any(|k| k == "react-scripts") {
+    } else if deps.iter().any(|k| *k == "react-scripts") {
         "CRA".to_string()
-    } else if deps.iter().any(|k| k == "express") {
+    } else if deps.iter().any(|k| *k == "express") {
         "Express".to_string()
-    } else if deps.iter().any(|k| k == "react") {
+    } else if deps.iter().any(|k| *k == "react") {
         "React".to_string()
     } else {
         "Node".to_string()
@@ -768,7 +853,7 @@ pub fn run_command_for(runtime: &str, script: &str) -> String {
     match runtime {
         "node" => format!("npm run {}", script),
         "tauri" => "npm run tauri dev".to_string(),
-        "python" => format!("uvicorn {} --host 127.0.0.1", script),
+        "python" => format!("python -m uvicorn {} --host 127.0.0.1", script),
         _ => script.to_string(),
     }
 }
@@ -790,16 +875,9 @@ pub fn is_tauri_project(pkg: &serde_json::Value, dir: &std::path::Path) -> bool 
             }
         }
     }
-    if let Some(deps) = pkg
-        .get("devDependencies")
-        .or_else(|| pkg.get("dependencies"))
-        .and_then(|d| d.as_object())
-    {
-        if deps.contains_key("@tauri-apps/cli") {
-            return true;
-        }
-    }
-    false
+    ["dependencies", "devDependencies"]
+        .iter()
+        .any(|key| pkg.get(key).is_some_and(|d| d.get("@tauri-apps/cli").is_some()))
 }
 
 /// Build a launch command from a user-picked entry file, per runtime.
@@ -809,13 +887,18 @@ pub fn resolve_run_command(
     project_dir: &std::path::Path,
     entry: &str,
 ) -> String {
+    let quoted = if entry.contains(' ') {
+        format!("\"{}\"", entry)
+    } else {
+        entry.to_string()
+    };
     match runtime {
         "node" => {
             let lower = entry.to_lowercase();
             if lower.ends_with(".ts") || lower.ends_with(".mts") || lower.ends_with(".cts") {
-                format!("npx tsx {}", entry)
+                format!("npx tsx {}", quoted)
             } else {
-                format!("node {}", entry)
+                format!("node {}", quoted)
             }
         }
         "python" => {
@@ -827,12 +910,12 @@ pub fn resolve_run_command(
                 {
                     let module = entry.trim_end_matches(".py").replace(['/', '\\'], ".");
                     let app_var = find_python_app_var(project_dir, entry);
-                    return format!("uvicorn {}:{} --host 127.0.0.1", module, app_var);
+                    return format!("python -m uvicorn {}:{} --host 127.0.0.1", module, app_var);
                 }
             }
-            format!("python {}", entry)
+            format!("python {}", quoted)
         }
-        "go" => format!("go run {}", entry),
+        "go" => format!("go run {}", quoted),
         "tauri" => "npm run tauri dev".to_string(),
         "rust" => {
             if entry.contains("src/bin/") {
@@ -845,7 +928,7 @@ pub fn resolve_run_command(
                 "cargo run".to_string()
             }
         }
-        _ => format!("node {}", entry),
+        _ => format!("node {}", quoted),
     }
 }
 
@@ -946,6 +1029,7 @@ pub fn detect_node_project(
         service_type,
         parent_id: None,
         children: Vec::new(),
+        is_root_script: false,
         dev_script: script_key.clone(),
         run_command: run_command_for(&runtime, &script_key),
         available_scripts: all_scripts,
@@ -1269,6 +1353,7 @@ fn detect_python_project(dir: &std::path::Path, name: &str, group: &str) -> Opti
         service_type: "web_server".to_string(),
         parent_id: None,
         children: Vec::new(),
+        is_root_script: false,
         dev_script: dev_script.clone(),
         run_command: run_command_for("python", &dev_script),
         available_scripts: vec![dev_script.clone()],
@@ -1306,6 +1391,7 @@ pub fn detect_go(dir: &std::path::Path, name: &str, group: &str) -> Option<Proje
         service_type: "web_server".to_string(),
         parent_id: None,
         children: Vec::new(),
+        is_root_script: false,
         dev_script: "go run .".to_string(),
         run_command: run_command_for("go", "go run ."),
         available_scripts: vec!["go run .".to_string()],
@@ -1323,7 +1409,7 @@ pub fn detect_go(dir: &std::path::Path, name: &str, group: &str) -> Option<Proje
 
 #[cfg(test)]
 mod tests {
-    use super::{project_id_from_path, Project};
+    use super::*;
 
     #[test]
     fn project_serializes_empty_components() {
@@ -1336,6 +1422,7 @@ mod tests {
             service_type: "web_server".to_string(),
             parent_id: None,
             children: Vec::new(),
+            is_root_script: false,
             dev_script: "dev".to_string(),
             run_command: "npm run dev".to_string(),
             available_scripts: vec![],
@@ -1355,6 +1442,40 @@ mod tests {
         assert_eq!(json["id"], "a8f41c2e7b913a42");
         assert_eq!(json["kind"], "service");
         assert_eq!(json["service_type"], "web_server");
+    }
+
+    #[test]
+    fn framework_uses_dev_dependencies_too() {
+        let pkg = serde_json::json!({
+            "dependencies": { "react": "19" },
+            "devDependencies": { "vite": "6" },
+        });
+        assert_eq!(detect_framework(&pkg), "Vite");
+    }
+
+    #[test]
+    fn settings_without_scan_depth_scan_one_level() {
+        let json = r#"{"scan_directories":[],"port_mappings":{},"auto_start":[]}"#;
+        let settings: AppSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.scan_depth, 1);
+    }
+
+    #[test]
+    fn workspace_keeps_its_own_script_but_does_not_bulk_start_it() {
+        let dir = std::env::temp_dir().join(format!("devdock-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        let pkg = r#"{"scripts":{"dev":"vite"}}"#;
+        std::fs::write(dir.join("package.json"), pkg).unwrap();
+        std::fs::write(dir.join("web/package.json"), pkg).unwrap();
+        let projects = scan_dir_recursive(&dir, "g", 0, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let workspace = projects.iter().find(|p| p.kind == "workspace").unwrap();
+        let root = projects.iter().find(|p| p.is_root_script).unwrap();
+        let web = projects.iter().find(|p| p.name == "web").unwrap();
+        assert_eq!(root.run_command, "npm run dev");
+        assert_eq!(service_ids_below(&projects, &workspace.id), [root.id.clone(), web.id.clone()]);
+        assert_eq!(startable_ids_below(&projects, &workspace.id), [web.id.clone()]);
     }
 
     #[test]
@@ -1430,6 +1551,7 @@ pub fn detect_rust(dir: &std::path::Path, name: &str, group: &str) -> Option<Pro
             service_type: if is_trunk { "web_server" } else { "process" }.to_string(),
             parent_id: None,
             children: Vec::new(),
+            is_root_script: false,
             dev_script: dev_script.clone(),
             run_command: run_command_for("rust", &dev_script),
             available_scripts: vec![dev_script],
@@ -1470,6 +1592,7 @@ pub fn detect_rust(dir: &std::path::Path, name: &str, group: &str) -> Option<Pro
         service_type: "process".to_string(),
         parent_id: None,
         children: Vec::new(),
+        is_root_script: false,
         dev_script: "cargo run".to_string(),
         run_command: run_command_for("rust", "cargo run"),
         available_scripts: vec!["cargo run".to_string()],
@@ -1501,6 +1624,7 @@ fn workspace_project(dir: &std::path::Path, group: &str) -> Project {
         service_type: "workspace".to_string(),
         parent_id: None,
         children: Vec::new(),
+        is_root_script: false,
         dev_script: String::new(),
         run_command: String::new(),
         available_scripts: Vec::new(),
@@ -1536,6 +1660,12 @@ fn detect_runnable(dir: &std::path::Path, group: &str) -> Option<Project> {
         return Some(go);
     }
     detect_rust(dir, &name, group)
+}
+
+/// Id for a workspace directory's own dev script. The workspace itself keeps the
+/// id derived from the path.
+fn root_script_id(dir_id: &str) -> String {
+    format!("{}-root", dir_id)
 }
 
 const MAX_SCAN_DEPTH: u32 = 12;
@@ -1584,18 +1714,24 @@ fn scan_dir_recursive(dir: &std::path::Path, group: &str, depth: u32, max_depth:
     let has_descendants = !child_node_ids.is_empty();
 
     if runnable.is_some() || has_descendants {
-        let mut node = runnable.unwrap_or_else(|| workspace_project(dir, group));
         if has_descendants {
-            node.kind = "workspace".to_string();
-            node.service_type = "workspace".to_string();
+            let mut node = workspace_project(dir, group);
+            if let Some(mut root) = runnable {
+                root.id = root_script_id(&dir_id);
+                root.name = format!("{} (root)", root.name);
+                root.parent_id = Some(dir_id);
+                root.is_root_script = true;
+                if let Some(port) = current_settings().port_mappings.get(&root.id) {
+                    root.port = Some(*port);
+                }
+                child_node_ids.insert(0, root.id.clone());
+                out.insert(0, root);
+            }
             node.children = child_node_ids;
-            // Workspaces are orchestrators, never processes.
-            node.port = None;
-            node.pid = None;
-        } else {
-            node.kind = "service".to_string();
+            out.insert(0, node);
+        } else if let Some(node) = runnable {
+            out.insert(0, node);
         }
-        out.insert(0, node);
     }
 
     out
@@ -1623,4 +1759,16 @@ pub fn service_ids_below(projects: &[Project], id: &str) -> Vec<String> {
         ids.append(&mut service_ids_below(projects, child_id));
     }
     ids
+}
+
+/// Like `service_ids_below`, without the root scripts of workspaces: what
+/// starting a workspace should launch.
+pub fn startable_ids_below(projects: &[Project], id: &str) -> Vec<String> {
+    let ids = service_ids_below(projects, id);
+    let services: Vec<String> = ids
+        .iter()
+        .filter(|sid| projects.iter().any(|p| p.id == **sid && !p.is_root_script))
+        .cloned()
+        .collect();
+    if services.is_empty() { ids } else { services }
 }

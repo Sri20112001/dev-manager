@@ -17,7 +17,7 @@ import { Cable, FolderOpen, Router, Play, Palette, Layers, Loader2 } from "../co
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 export default function Settings() {
-  const { settings, isDirty, saving, message, autostart, setAutostart, update, save, reset, notify } =
+  const { settings, persisted, isDirty, saving, message, autostart, setAutostart, update, save, reset, notify } =
     useSettingsEditor();
   const { theme, accent } = useTheme();
   const { projects } = useProjects();
@@ -140,10 +140,17 @@ export default function Settings() {
               {activeTab === "ports" && <PortMappingsSection settings={settings} update={update} />}
               {activeTab === "autostart" && <AutoStartSection settings={settings} update={update} />}
               {activeTab === "sequences" && (
-                <SequencesSection settings={settings} update={update} onError={(text) => notify(text, "error")} />
+                <SequencesSection
+                  settings={settings}
+                  saved={persisted?.sequences ?? {}}
+                  update={update}
+                  onError={(text) => notify(text, "error")}
+                />
               )}
               {activeTab === "appearance" && (
                 <AppearanceSection
+                  shortcut={settings.global_shortcut ?? ""}
+                  onShortcutChange={(global_shortcut) => update({ global_shortcut })}
                   autostart={autostart}
                   onToggleAutostart={toggleAutostart}
                   onError={(text) => notify(text, "error")}

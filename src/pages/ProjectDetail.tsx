@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import type { Project, LogEntry, AppSettings, ProjectOverride } from "../types";
+import type { Project, LogEntry, AppSettings, ProjectOverride, TaskFinished } from "../types";
 import { useToast } from "../components/ui/Toast";
 import ProjectDetailHeader from "../components/project-detail/ProjectDetailHeader";
 import DeploymentInfo from "../components/project-detail/DeploymentInfo";
@@ -14,6 +14,7 @@ import WebPreview from "../components/project-detail/WebPreview";
 import WorkspaceDetail from "../components/project-detail/WorkspaceDetail";
 import NotesAndQuickCommands from "../components/project-detail/NotesAndQuickCommands";
 import { useProcessMetrics } from "../hooks/useProcessMetrics";
+import { useLiveUptime } from "../hooks/useLiveUptime";
 import { useProjectSessions } from "../hooks/useProjectSessions";
 import { Loader2 } from "../components/ui/icons";
 
@@ -71,14 +72,13 @@ export default function ProjectDetail() {
 
   useEffect(() => {
     if (!id) return;
-    const unlistenInstall = listen("install-finished", () => {
-      setInstalling(false);
-      toast("success", "Dependencies installed");
+    const unlistenInstall = listen<TaskFinished>("task-finished", ({ payload }) => {
+      if (payload.project_id === id && payload.task === "install") setInstalling(false);
     });
     return () => {
       unlistenInstall.then((fn) => fn());
     };
-  }, [id, toast]);
+  }, [id]);
 
   useEffect(() => {
     if (!id) return;
@@ -114,6 +114,7 @@ export default function ProjectDetail() {
 
   const metrics = useProcessMetrics(id);
   const sessions = useProjectSessions(id);
+  const uptime = useLiveUptime(project);
 
   if (!project) {
     return (
@@ -266,6 +267,7 @@ export default function ProjectDetail() {
       <ProjectDetailHeader
         project={project}
         isRunning={isRunning}
+        uptime={uptime}
         installing={installing}
         autoStart={autoStart}
         notify={notify}
@@ -291,6 +293,7 @@ export default function ProjectDetail() {
           <DeploymentInfo
             project={project}
             isRunning={isRunning}
+            uptime={uptime}
             onOpenExplorer={openExplorer}
             onOpenVSCode={openVSCode}
           />

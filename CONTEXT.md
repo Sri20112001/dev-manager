@@ -8,7 +8,7 @@
 
 ## 1. What the app is
 
-DevDock is a **cross-platform desktop app** (Windows-first; builds for macOS/Linux) built with **Tauri 2 + React 19 + TypeScript**. It scans local directories for development projects (Node, Python/FastAPI, Go, Rust), and lets the user launch, stop, restart, monitor, and log their dev servers from one dashboard.
+DevDock is a **Windows-first desktop app** (builds for macOS/Linux, less tested) built with **Tauri 2 + React 19 + TypeScript**. It scans local directories for development projects (Node, Python/FastAPI, Go, Rust), and lets the user launch, stop, restart, monitor, and log their dev servers from one dashboard.
 
 Key behaviors:
 - Scans configured directories recursively (one level of subdirectories) for projects.
@@ -209,7 +209,7 @@ All defined in `src-tauri/src/lib.rs` and registered in `invoke_handler`:
 | `process-started` | `{project, pid, port, timestamp}` | Shell (reload projects), ProjectDetail |
 | `process-exited` | `{project, timestamp}` | Shell (reload), ProjectDetail |
 | `install-started` | `{project, timestamp}` | — |
-| `install-finished` | `{project, timestamp}` | ProjectDetail (clears installing + toast) |
+| `task-finished` | `{project_id, project_name, task, label, exit_code, timestamp}` | Shell (toast), ProjectDetail (clears installing) |
 | `settings-changed` | `()` | Shell (reload projects) |
 
 ---
@@ -240,10 +240,10 @@ All defined in `src-tauri/src/lib.rs` and registered in `invoke_handler`:
   - If the detected port is **already open**, auto-increments to a free port and injects `PORT`.
   - Applies override env vars + auto port bump. Records running, saves history, emits `process-started`.
 - **Output monitoring** (`spawn_output_monitor`): per-line stdout/stderr → `append_log` + `process-log` event; on exit → cleanup, remove record, save runtime, emit `process-exited` + a "Project stopped" notification.
-- **Install monitoring** (`spawn_install_monitor`): emits `install-finished` + notification.
+- **One-off tasks** (`spawn_task_monitor`): emits `task-finished` with the exit code + notification.
 - **GPU sampling**: `spawn_gpu_sampler()` background thread (Windows: nvidia-smi → fallback `\GPU Engine\*` perf counters); per-PID attribution; results cached in `GPU_CACHE` (used by `get_resource_stats`, refreshed on interval).
 - **Tray**: `build_tray` — start all/stop all/show/quit; supports tray-icon click to focus.
-- **Global shortcut (native)**: `Ctrl+Shift+S` shows/focuses the window (single-instance too).
+- **Global shortcut (native)**: `settings.global_shortcut` (default `Ctrl+Alt+D`) shows/focuses the window (single-instance too).
 - **Auto-start**: on setup, loops `settings.auto_start` and starts each.
 - **Platform helpers**: `command()` wrapper adds `CREATE_NO_WINDOW` on Windows; `kill_pid_tree` uses taskkill; `windows_vscode_exe` path probing.
 

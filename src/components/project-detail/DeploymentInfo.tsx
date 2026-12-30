@@ -39,6 +39,7 @@ interface DockerStatus {
 interface DeploymentInfoProps {
   project: Project;
   isRunning: boolean;
+  uptime: number | null;
   onOpenExplorer: () => void;
   onOpenVSCode: () => void;
 }
@@ -46,6 +47,7 @@ interface DeploymentInfoProps {
 export default function DeploymentInfo({
   project,
   isRunning,
+  uptime,
   onOpenExplorer,
   onOpenVSCode,
 }: DeploymentInfoProps) {
@@ -75,7 +77,7 @@ export default function DeploymentInfo({
 
   const processPid = project.pid?.toString() ?? "—";
   const uptimeDisplay =
-    project.uptime_seconds != null ? formatUptime(project.uptime_seconds) : "—";
+    uptime != null ? formatUptime(uptime) : "—";
   const portDisplay = project.port
     ? `:${project.port}`
     : project.service_type === "web_server"
