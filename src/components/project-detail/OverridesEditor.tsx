@@ -204,7 +204,7 @@ export default function OverridesEditor({
                 })
               }
               placeholder={filePlaceholder}
-              className={`flex-1 ${inputClass}`}
+              className={`flex-1 min-w-0 ${inputClass}`}
             />
             <Button variant="outline" icon={FolderOpen} onClick={handleBrowseFile}>
               Browse
@@ -262,7 +262,7 @@ export default function OverridesEditor({
               placeholder="KEY"
               aria-label={`Environment variable key ${index + 1}`}
               onChange={(e) => handleEnvChange(index, e.target.value, value)}
-              className={`flex-1 ${inputClass}`}
+              className={`flex-1 min-w-0 ${inputClass}`}
             />
             <input
               type="text"
@@ -270,13 +270,13 @@ export default function OverridesEditor({
               placeholder="VALUE"
               aria-label={`Environment variable value for ${key || "new variable"}`}
               onChange={(e) => handleEnvChange(index, key, e.target.value)}
-              className={`flex-1 ${inputClass}`}
+              className={`flex-1 min-w-0 ${inputClass}`}
             />
             <button
               type="button"
               onClick={() => handleRemoveEnv(index)}
               aria-label={`Remove environment variable ${key}`}
-              className="text-error transition-all hover:brightness-110"
+              className="shrink-0 text-error transition-all hover:brightness-110"
             >
               <X className="h-[18px] w-[18px]" />
             </button>

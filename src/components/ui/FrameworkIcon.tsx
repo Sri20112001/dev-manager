@@ -146,6 +146,11 @@ const FRAMEWORK_ICONS: Record<string, string> = {
   teradata: teradataIcon,
 };
 
+/** Black logos, which need inverting to show on the dark theme. */
+const BLACK_ICONS = new Set([
+  expressIcon, rustIcon, flaskIcon, denoIcon, ubuntuIcon, appleIcon, markdownIcon, jsonIcon, githubIcon,
+]);
+
 type Role = "server" | "client" | "neutral";
 
 type FrameworkIconInfo = Pick<Project, "name" | "framework">;
@@ -174,7 +179,7 @@ export default function FrameworkIcon({ project, className = "" }: { project: Fr
         src={FRAMEWORK_ICONS[framework]}
         alt={project.framework}
         title={project.framework}
-        className={`shrink-0 object-contain ${className}`}
+        className={`shrink-0 object-contain ${BLACK_ICONS.has(FRAMEWORK_ICONS[framework]) ? "dark:invert" : ""} ${className}`}
         draggable={false}
       />
     );
@@ -183,7 +188,7 @@ export default function FrameworkIcon({ project, className = "" }: { project: Fr
   const tone = role === "server" ? "text-tertiary" : role === "client" ? "text-primary" : "text-on-surface-variant";
   return (
     <span
-      className={`shrink-0 inline-flex items-center justify-center ${tone} ${className}`}
+      className={`shrink-0 inline-flex items-center justify-center [&>svg]:h-full [&>svg]:w-full ${tone} ${className}`}
       title={project.framework}
       dangerouslySetInnerHTML={{ __html: ROLE_SVG[role] }}
     />

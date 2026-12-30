@@ -46,7 +46,7 @@ export default function FrameworkBreakdown({
 
                 {/* Icon */}
                 <span className="relative z-10 w-6 h-6 rounded bg-surface flex items-center justify-center shrink-0 border border-outline-variant/20 shadow-2xs">
-                  <FrameworkIcon project={{ name: fw, framework: fw }} className="text-sm" />
+                  <FrameworkIcon project={{ name: fw, framework: fw }} className="w-4 h-4" />
                 </span>
 
                 {/* Framework Name */}

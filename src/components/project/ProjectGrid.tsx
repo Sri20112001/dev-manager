@@ -4,6 +4,7 @@ import type { HealthStatus, Project, ResourceStats } from "../../types";
 import type { SortKey } from "../ui/searchOptions";
 import { useProjectsStore } from "../../context/ProjectsContext";
 import ProjectCard from "./ProjectCard";
+import WorkspaceActions from "./WorkspaceActions";
 import { countServices } from "../../utils/projects";
 import { ChevronDown, FolderOpen, Play, Square, Workflow } from "../ui/icons";
 
@@ -133,6 +134,7 @@ function WorkspaceBlock({
         >
           {runningCount}/{serviceCount}
         </span>
+        <WorkspaceActions project={project} onStart={onStart} onStop={onStop} onRestart={onRestart} />
       </div>
 
       <div className={`flex flex-col gap-sm ${depth > 0 ? "p-sm" : "p-lg"}`}>

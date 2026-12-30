@@ -229,6 +229,7 @@ All defined in `src-tauri/src/lib.rs` and registered in `invoke_handler`. **All 
 | `open_in_vscode` | `path` | `Ok/Err` | prefers real `Code.exe`/`Code - Insiders.exe`, else `code` |
 | `open_url` | `url` | `Ok/Err` | `cmd /c start <url>` on Windows |
 | `get_project_logs` | `id` | `LogEntry[]` | from in-memory buffer |
+| `clear_logs` | `ids` (or `null` for all) | — | Forgets stored log lines; log files on disk are kept |
 | `get_all_logs` | — | `LogEntry[]` | merged across projects |
 | `get_logs_dir` | — | `string` | resolved logs folder |
 | `open_logs_folder` | — | `Ok/Err` | opens logs dir in explorer |

@@ -1256,6 +1256,13 @@ fn get_all_logs() -> Vec<LogEntry> {
     scanner::get_all_logs()
 }
 
+/// Forget the stored log lines of these projects, or of all when `ids` is null.
+/// The log files on disk are kept.
+#[tauri::command]
+fn clear_logs(ids: Option<Vec<String>>) {
+    scanner::clear_logs(ids.as_deref());
+}
+
 #[tauri::command]
 fn get_logs_dir(_app: tauri::AppHandle) -> Result<String, String> {
     scanner::get_logs_dir()
@@ -1746,6 +1753,7 @@ pub fn run() {
             open_url,
             get_project_logs,
             get_all_logs,
+            clear_logs,
             get_logs_dir,
             open_logs_folder,
             set_autostart,

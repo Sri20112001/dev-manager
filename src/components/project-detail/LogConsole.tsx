@@ -161,7 +161,7 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
 
         <div className="flex items-center gap-2">
         <div className="relative">
-          <Search className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-600 w-3.5 h-3.5 pointer-events-none" />
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400 w-3.5 h-3.5 pointer-events-none" />
           <input
             type="text"
             value={search}
@@ -171,12 +171,12 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
               searchError
                 ? "border-red-500/60 text-red-300"
                 : "border-zinc-700 text-zinc-200 focus:border-cyan-500/60"
-            } placeholder:text-zinc-600`}
+            } placeholder:text-zinc-400`}
           />
           {search && (
             <button
               onClick={() => setSearch("")}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
             >
               <X className="w-3 h-3" />
             </button>
@@ -186,7 +186,7 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
           onClick={() => setRegex((r) => !r)}
           title="Toggle regex mode"
           className={`px-2 py-1 text-[11px] font-code-sm rounded transition-all ${
-            regex ? "text-cyan-300 bg-cyan-500/10 border border-cyan-500/30" : "text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800"
+            regex ? "text-cyan-300 bg-cyan-500/10 border border-cyan-500/30" : "text-zinc-400 hover:text-zinc-300 hover:bg-zinc-800"
           }`}
         >
           <Regex className="w-3.5 h-3.5" />
@@ -235,7 +235,7 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
                   ? f.value === "errors"
                     ? "bg-rose-500/20 text-rose-300"
                     : "bg-zinc-800 text-zinc-200"
-                  : "text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/50"
+                  : "text-zinc-400 hover:text-zinc-300 hover:bg-zinc-800/50"
               }`}
             >
               {f.label} {count}
@@ -250,7 +250,7 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
         className="p-4 font-mono text-xs bg-zinc-950 flex-1 min-h-0 overflow-y-auto no-scrollbar selection:bg-zinc-700 select-text leading-relaxed"
       >
         {showEmpty ? (
-          <div className="flex h-64 flex-col items-center justify-center text-zinc-600 gap-1 font-sans">
+          <div className="flex h-64 flex-col items-center justify-center text-zinc-400 gap-1 font-sans">
             {logs.length === 0 && (isRunning ? <Hourglass className="w-5 h-5 animate-spin" /> : <Power className="w-5 h-5" />)}
             <p className="text-[11px] tracking-wide font-medium">{showEmpty}</p>
           </div>
@@ -266,14 +266,14 @@ export default function LogConsole({ logs, isRunning, follow, onToggleFollow, on
                 log.stream === "stderr" ? "border-rose-500/40 bg-rose-950/10" : "border-transparent"
               } ${jumpHighlight === log.id ? "bg-amber-400/10" : ""}`}
             >
-              <span className="text-zinc-600 mr-3 select-none shrink-0">{formatLogTime(log.timestamp)}</span>
+              <span className="text-zinc-400 mr-3 select-none shrink-0">{formatLogTime(log.timestamp)}</span>
               <span className="min-w-0">{linkify(log.message, logLevelClass(log.level))}</span>
             </div>
           ))
         )}
       </div>
 
-      <div className="px-4 py-2 bg-zinc-900/40 border-t border-zinc-800/60 flex justify-between text-zinc-500 font-mono text-[10px]">
+      <div className="px-4 py-2 bg-zinc-900/40 border-t border-zinc-800/60 flex justify-between text-zinc-400 font-mono text-[10px]">
         <span>Buffer capacity: {MAX_LOG_BUFFER} lines</span>
         <span>{visible.length} lines · {formatBytes(bytes)}</span>
       </div>

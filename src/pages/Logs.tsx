@@ -52,6 +52,15 @@ export default function Logs() {
 
   const projects = [...new Map(logs.map((l) => [l.project_id, l.project_name ?? l.project_id])).entries()];
 
+  const clearLogs = async () => {
+    try {
+      await invoke("clear_logs", { ids: null });
+      setLogs([]);
+    } catch (e) {
+      console.error("Failed to clear logs:", e);
+    }
+  };
+
   const errorCount = logs.filter((l) => l.level === "error").length;
 
   return (
@@ -101,7 +110,7 @@ export default function Logs() {
               Open Folder
             </button>
             <button
-              onClick={() => setLogs([])}
+              onClick={clearLogs}
               className="flex items-center gap-2 px-md py-1.5 rounded-lg bg-surface-container border border-outline-variant text-on-surface-variant hover:text-error hover:border-error/30 transition-all font-label-caps text-label-caps"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -160,7 +169,7 @@ export default function Logs() {
         </span>
       </div>
 
-      <div className="flex-1 bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden flex flex-col min-h-0">
+      <div className="flex-1 bg-zinc-950 border border-outline-variant rounded-xl overflow-hidden flex flex-col min-h-0">
         <div
           ref={scrollerRef}
           onScroll={onScroll}
@@ -168,19 +177,19 @@ export default function Logs() {
           style={{ minHeight: "600px" }}
         >
           {filtered.length === 0 ? (
-            <p className="text-zinc-500">[Dev Manager] Waiting for process output...</p>
+            <p className="text-zinc-400">[Dev Manager] Waiting for process output...</p>
           ) : (
             filtered.map((log) => (
               <div
                 key={log.id}
                 className={`py-[1px] whitespace-pre-wrap break-words ${
-                  log.stream === "stderr" ? "text-error" : "text-on-surface-variant"
+                  log.stream === "stderr" ? "border-l-2 border-rose-500/40 pl-2" : ""
                 }`}
               >
-                <span className="text-zinc-600 mr-3 select-none">{formatLogTime(log.timestamp)}</span>
+                <span className="text-zinc-400 mr-3 select-none">{formatLogTime(log.timestamp)}</span>
                 {log.message.trim() !== "" ? (
                   <>
-                    <span className="text-zinc-500">[{log.project_name ?? log.project_id}]</span>{" "}
+                    <span className="text-zinc-400">[{log.project_name ?? log.project_id}]</span>{" "}
                     <span className={logLevelClass(log.level)}>{log.message}</span>
                   </>
                 ) : (

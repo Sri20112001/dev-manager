@@ -36,7 +36,7 @@ function StatusIndicator({ saving, isDirty, message }: Pick<SettingsFooterProps,
     );
   if (isDirty)
     return (
-      <span className="font-body-sm flex items-center gap-xs text-amber-400">
+      <span className="font-body-sm flex items-center gap-xs text-amber-600 dark:text-amber-400">
         <span className="w-2 h-2 rounded-full bg-amber-400" />
         Unsaved changes
       </span>
@@ -51,9 +51,9 @@ function StatusIndicator({ saving, isDirty, message }: Pick<SettingsFooterProps,
 
 export default function SettingsFooter({ saving, isDirty, message, onSave, onReset }: SettingsFooterProps) {
   return (
-    <div className="fixed bottom-0 left-0 right-0 p-md bg-surface/90 backdrop-blur-md border-t border-outline-variant/30 flex items-center justify-end z-20">
+    <div className="fixed bottom-0 left-[var(--sidebar-width)] right-0 p-md transition-all duration-200 bg-surface/90 backdrop-blur-md border-t border-outline-variant/30 flex items-center justify-end z-20">
       <div className="w-full flex items-center justify-between gap-md px-xs">
-        <div className="pl-16">
+        <div className="min-w-0">
           <StatusIndicator saving={saving} isDirty={isDirty} message={message} />
         </div>
         <div className="flex items-center gap-xs">

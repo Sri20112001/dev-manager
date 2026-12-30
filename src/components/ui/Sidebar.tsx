@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
 import type { Project } from "../../types";
@@ -14,6 +15,9 @@ import {
   HelpCircle,
   type LucideIcon,
 } from "./icons";
+
+const DOCS_URL = "https://github.com/Sri20112001/dev-manager#readme";
+const SUPPORT_URL = "https://github.com/Sri20112001/dev-manager/issues";
 
 interface SidebarProps {
   runningCount: number;
@@ -199,14 +203,24 @@ export default function Sidebar({
       {open && (
         <div className="p-3 border-t border-outline-variant/50">
           <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-3 px-3 py-2 rounded-lg text-on-surface-variant cursor-default hover:bg-surface-container transition-all">
+            <button
+              type="button"
+              onClick={() => invoke("open_url", { url: DOCS_URL })}
+              title="Opens in your browser"
+              className="flex items-center gap-3 px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all"
+            >
               <FileText className="w-[18px] h-[18px] shrink-0" />
               <span className="text-xs font-medium">Documentation</span>
-            </div>
-            <div className="flex items-center gap-3 px-3 py-2 rounded-lg text-on-surface-variant cursor-default hover:bg-surface-container transition-all">
+            </button>
+            <button
+              type="button"
+              onClick={() => invoke("open_url", { url: SUPPORT_URL })}
+              title="Opens in your browser"
+              className="flex items-center gap-3 px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all"
+            >
               <HelpCircle className="w-[18px] h-[18px] shrink-0" />
               <span className="text-xs font-medium">Support</span>
-            </div>
+            </button>
           </div>
         </div>
       )}

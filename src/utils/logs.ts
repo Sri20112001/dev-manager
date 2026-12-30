@@ -8,6 +8,7 @@ export function formatLogTime(ts: number): string {
   return `${hh}:${mm}:${ss}`;
 }
 
+/** Text colour for a log line. For consoles, which stay dark in both themes. */
 export function logLevelClass(level: LogLevel): string {
   switch (level) {
     case "error":
@@ -17,7 +18,7 @@ export function logLevelClass(level: LogLevel): string {
     case "success":
       return "text-emerald-400";
     case "debug":
-      return "text-zinc-500";
+      return "text-zinc-400";
     default:
       return "text-zinc-300";
   }

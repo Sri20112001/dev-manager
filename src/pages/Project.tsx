@@ -108,11 +108,19 @@ export default function Project() {
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
+    const byId = new Map(projects.map((p) => [p.id, p]));
+    const matches = (p: Project) =>
+      p.name.toLowerCase().includes(q) ||
+      p.framework.toLowerCase().includes(q) ||
+      p.group.toLowerCase().includes(q);
+    // A matching workspace brings the services inside it along.
+    const matchesWithParents = (p: Project): boolean => {
+      if (matches(p)) return true;
+      const parent = p.parent_id ? byId.get(p.parent_id) : undefined;
+      return parent ? matchesWithParents(parent) : false;
+    };
     return projects.filter((p) => {
-      const matchesSearch =
-        p.name.toLowerCase().includes(q) ||
-        p.framework.toLowerCase().includes(q) ||
-        p.group.toLowerCase().includes(q);
+      const matchesSearch = matchesWithParents(p);
       const matchesFilter =
         filter === "all" ||
         (filter === "running" && (p.status === "running" || p.status === "partial")) ||

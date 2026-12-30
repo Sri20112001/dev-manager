@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import type { HealthStatus, Project } from "../../types";
 import { compactMemory } from "../../utils/format";
@@ -48,7 +48,8 @@ const ProjectRow = memo(function ProjectRow({
   const isWebServer = project.service_type === "web_server";
   const indent = { paddingLeft: `${16 + depth * 16}px` };
 
-  const openDetail = () => navigate(`/project/${encodeURIComponent(project.id)}`);
+  const detailPath = `/project/${encodeURIComponent(project.id)}`;
+  const openDetail = () => navigate(detailPath);
   const openUrl = () => project.port && invoke("open_url", { url: `http://localhost:${project.port}` });
 
   return (
@@ -66,7 +67,13 @@ const ProjectRow = memo(function ProjectRow({
               : "bg-outline"
         }`}
       />
-      <span className="text-[13px] text-on-surface min-w-[120px] truncate">{project.name}</span>
+      <Link
+        to={detailPath}
+        onClick={(e) => e.stopPropagation()}
+        className="text-[13px] text-on-surface min-w-[120px] mr-2 truncate rounded"
+      >
+        {project.name}
+      </Link>
       {project.has_override && (
         <span
           title="Has custom overrides configured"
@@ -80,7 +87,9 @@ const ProjectRow = memo(function ProjectRow({
         {project.framework}
       </span>
       {isWebServer ? (
-        <span
+        <button
+          type="button"
+          disabled={!project.port}
           onClick={(e) => {
             e.stopPropagation();
             openUrl();
@@ -91,7 +100,7 @@ const ProjectRow = memo(function ProjectRow({
           }`}
         >
           {project.port ? `:${project.port}` : "Auto"}
-        </span>
+        </button>
       ) : project.pid ? (
         <span className="font-code-sm text-[12px] text-on-surface-variant shrink-0">PID {project.pid}</span>
       ) : null}
@@ -107,7 +116,7 @@ const ProjectRow = memo(function ProjectRow({
       <div className="ml-auto flex items-center gap-6 font-code-sm text-[12px] text-on-surface-variant shrink-0">
         <span className="w-16 text-right">{cpu != null ? `C:${cpu.toFixed(0)}%` : "-"}</span>
         <span className="w-16 text-right">{mem != null ? `M:${compactMemory(mem)}` : "-"}</span>
-        <div className="flex items-center gap-1 ml-4 w-[130px] justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-1 ml-4 w-[130px] justify-end opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
           {isRunning ? (
             <>
               <button

@@ -16,13 +16,15 @@ import NotesAndQuickCommands from "../components/project-detail/NotesAndQuickCom
 import { useProcessMetrics } from "../hooks/useProcessMetrics";
 import { useLiveUptime } from "../hooks/useLiveUptime";
 import { useProjectSessions } from "../hooks/useProjectSessions";
-import { Loader2 } from "../components/ui/icons";
+import Button from "../components/ui/Button";
+import { FolderX, Loader2 } from "../components/ui/icons";
 
 export default function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [project, setProject] = useState<Project | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [follow, setFollow] = useState(true);
   const [autoStart, setAutoStart] = useState(false);
@@ -37,8 +39,18 @@ export default function ProjectDetail() {
       const projects = await invoke<Project[]>("scan_projects");
       const currentProject = projects.find((x) => x.id === id);
       if (currentProject) setProject(currentProject);
+      setNotFound(!currentProject);
     } catch (err) {
       console.error("Failed to sync project status", err);
+    }
+  };
+
+  const clearLogs = async () => {
+    try {
+      await invoke("clear_logs", { ids: [id] });
+      setLogs([]);
+    } catch (err) {
+      toast("error", `Failed to clear logs: ${err}`);
     }
   };
 
@@ -65,6 +77,8 @@ export default function ProjectDetail() {
   };
 
   useEffect(() => {
+    setProject(null);
+    setNotFound(false);
     syncProjectState();
     loadLogs();
     loadAutoStart();
@@ -115,6 +129,21 @@ export default function ProjectDetail() {
   const metrics = useProcessMetrics(id);
   const sessions = useProjectSessions(id);
   const uptime = useLiveUptime(project);
+
+  if (notFound) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+        <FolderX className="w-8 h-8 text-on-surface-variant" />
+        <h1 className="font-headline-md text-headline-md text-on-surface">Project not found</h1>
+        <p className="font-body-sm text-body-sm text-on-surface-variant max-w-sm">
+          It may have been moved, deleted, or left out of the scanned folders.
+        </p>
+        <Button variant="primary" onClick={() => navigate("/project")}>
+          Back to Projects
+        </Button>
+      </div>
+    );
+  }
 
   if (!project) {
     return (
@@ -318,7 +347,7 @@ export default function ProjectDetail() {
           isRunning={isRunning}
           follow={follow}
           onToggleFollow={() => setFollow((f) => !f)}
-          onClear={() => setLogs([])}
+          onClear={clearLogs}
         />
       </div>
     </div>

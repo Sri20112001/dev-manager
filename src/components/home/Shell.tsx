@@ -13,7 +13,7 @@ import { useToast } from "../ui/Toast";
 import ConfirmDialog from "../ui/ConfirmDialog";
 import SplashScreen from "../ui/SplashScreen";
 import { Route, Routes, useNavigate } from "react-router-dom";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -61,7 +61,6 @@ const Shell = () => {
 
   const running = projects.filter((p) => p.kind === "service" && p.status === "running");
   const runningKey = running.map((p) => p.id).join("|");
-  const margin = sidebarOpen ? "ml-60" : "ml-16";
 
   useEffect(() => {
     useThemeStore.getState().initTheme();
@@ -181,7 +180,10 @@ const Shell = () => {
   }
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-background text-on-background">
+    <div
+      className="h-screen flex flex-col overflow-hidden bg-background text-on-background pt-9"
+      style={{ "--sidebar-width": sidebarOpen ? "15rem" : "4rem" } as CSSProperties}
+    >
       <TitleBar />
       <Sidebar
         runningCount={running.length}
@@ -191,7 +193,7 @@ const Shell = () => {
         onRefresh={loadProjects}
       />
       <main
-        className={`${margin} flex-1 flex flex-col gap-lg min-w-0 min-h-0 overflow-auto px-4 sm:px-6 lg:px-10 xl:px-12 py-6 lg:py-12 transition-all duration-200`}
+        className="ml-[var(--sidebar-width)] flex-1 flex flex-col gap-lg min-w-0 min-h-0 overflow-auto px-4 sm:px-6 lg:px-10 xl:px-12 py-6 lg:py-8 transition-all duration-200"
       >
         <Routes>
           <Route path="/" element={<Home />} />

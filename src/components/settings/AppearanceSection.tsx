@@ -171,7 +171,7 @@ function AccentPreview() {
           <div className="flex items-center gap-2">
             <span
               className="flex h-6 w-6 items-center justify-center rounded-md"
-              style={{ backgroundColor: "var(--primary)", color: "#fff" }}
+              style={{ backgroundColor: "rgb(var(--primary))", color: "rgb(var(--on-primary))" }}
             >
               <Activity className="w-3.5 h-3.5" />
             </span>
@@ -181,19 +181,19 @@ function AccentPreview() {
           </div>
           <span
             className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
-            style={{ backgroundColor: "var(--primary)", color: "#fff" }}
+            style={{ backgroundColor: "rgb(var(--primary))", color: "rgb(var(--on-primary))" }}
           >
             Primary
           </span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-end gap-2">
           {[70, 45, 90, 30, 60, 80, 50, 75, 40, 65].map((h, i) => (
             <div
               key={i}
               className="flex-1 rounded-t-sm"
               style={{
                 height: `${h * 0.3 + 10}px`,
-                background: `color-mix(in srgb, var(--primary) ${h}%, transparent)`,
+                background: `color-mix(in srgb, rgb(var(--primary)) ${h}%, transparent)`,
               }}
             />
           ))}
@@ -201,7 +201,7 @@ function AccentPreview() {
         <div className="flex items-center justify-between">
           <span
             className="flex items-center gap-1.5 text-[10px] font-code-sm px-2 py-1 rounded-md"
-            style={{ backgroundColor: "color-mix(in srgb, var(--primary) 12%, transparent)", color: "var(--primary)" }}
+            style={{ backgroundColor: "color-mix(in srgb, rgb(var(--primary)) 12%, transparent)", color: "rgb(var(--primary))" }}
           >
             <Cpu className="w-3 h-3" />
             CPU 42%

@@ -16,7 +16,7 @@ const STATUS_STYLES: Record<Status, { wrap: string; dot: string; pulse: boolean;
     label: "Ready",
   },
   starting: {
-    wrap: "border bg-amber-500/10 text-amber-400 border-amber-500/30",
+    wrap: "border bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30",
     dot: "bg-amber-400",
     pulse: true,
     label: "Starting",
