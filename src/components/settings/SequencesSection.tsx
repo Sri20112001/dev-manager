@@ -10,11 +10,13 @@ import { Layers, Plus, X, Play, Trash2, Save } from "../ui/icons";
 
 interface SequencesSectionProps {
   settings: AppSettings;
+  /** Sequences as last saved. Only these can be run. */
+  saved: Record<string, string[]>;
   update: SettingsUpdateFn;
   onError: (message: string) => void;
 }
 
-export default function SequencesSection({ settings, update, onError }: SequencesSectionProps) {
+export default function SequencesSection({ settings, saved, update, onError }: SequencesSectionProps) {
   const { projects } = useProjects();
   const [name, setName] = useState("");
   const [editingName, setEditingName] = useState<string | null>(null);
@@ -34,7 +36,11 @@ export default function SequencesSection({ settings, update, onError }: Sequence
 
   const addSequence = () => {
     const trimmed = name.trim();
-    if (!trimmed || sequences[trimmed]) return;
+    if (!trimmed || selected.length === 0) return;
+    if (sequences[trimmed]) {
+      onError(`A sequence named "${trimmed}" already exists.`);
+      return;
+    }
     update((s) => ({ ...s, sequences: { ...(s.sequences ?? {}), [trimmed]: selected } }));
     setName("");
     setSelected([]);
@@ -61,6 +67,29 @@ export default function SequencesSection({ settings, update, onError }: Sequence
   const toggleSelect = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
+  const memberPicker = (
+    <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto no-scrollbar">
+      {projects
+        .filter((p) => p.kind === "service")
+        .map((p) => {
+          const active = selected.includes(p.id);
+          return (
+            <button
+              key={p.id}
+              onClick={() => toggleSelect(p.id)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-all ${
+                active
+                  ? "bg-primary/10 border-primary/40 text-primary"
+                  : "bg-surface-container-lowest border-outline-variant/40 text-on-surface-variant hover:border-outline-variant/70"
+              }`}
+            >
+              {p.name}
+            </button>
+          );
+        })}
+    </div>
+  );
+
   return (
     <SettingsSection
       icon={Layers}
@@ -72,6 +101,7 @@ export default function SequencesSection({ settings, update, onError }: Sequence
         <div className="flex flex-col gap-xs">
           {names.map((seqName) => {
             const ids = sequences[seqName] ?? [];
+            const isSaved = ids.length > 0 && saved[seqName]?.join() === ids.join();
             const running = ids.filter((id) => projectsById.get(id)?.status === "running").length;
             return (
               <div
@@ -97,7 +127,9 @@ export default function SequencesSection({ settings, update, onError }: Sequence
                 </button>
                 <button
                   onClick={() => runSequence(seqName)}
-                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-tertiary/10 text-tertiary text-[11px] font-semibold hover:bg-tertiary/20 transition-all"
+                  disabled={!isSaved}
+                  title={isSaved ? "Start these projects" : "Save changes to run this sequence"}
+                  className="disabled:opacity-40 disabled:pointer-events-none flex items-center gap-1 px-2 py-1 rounded-lg bg-tertiary/10 text-tertiary text-[11px] font-semibold hover:bg-tertiary/20 transition-all"
                 >
                   <Play className="w-3 h-3" />
                   Run
@@ -124,32 +156,16 @@ export default function SequencesSection({ settings, update, onError }: Sequence
           <div className="flex items-center justify-between">
             <span className="font-body-md font-medium text-on-surface">Editing “{editingName}”</span>
             <button
-              onClick={() => setEditingName(null)}
+              onClick={() => {
+                setEditingName(null);
+                setSelected([]);
+              }}
               className="p-1 text-on-surface-variant hover:text-on-surface rounded-lg transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto no-scrollbar">
-            {projects
-              .filter((p) => p.kind === "service")
-              .map((p) => {
-                const active = selected.includes(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => toggleSelect(p.id)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-all ${
-                      active
-                        ? "bg-primary/10 border-primary/40 text-primary"
-                        : "bg-surface-container-lowest border-outline-variant/40 text-on-surface-variant hover:border-outline-variant/70"
-                    }`}
-                  >
-                    {p.name}
-                  </button>
-                );
-              })}
-          </div>
+          {memberPicker}
           <div>
             <SettingsButton icon={Save} onClick={saveSelection} disabled={selected.length === 0}>
               Save Members
@@ -167,19 +183,15 @@ export default function SequencesSection({ settings, update, onError }: Sequence
               placeholder="Sequence name (e.g. full-stack-stack)"
               className="flex-1 bg-surface-container-lowest border border-outline-variant/50 rounded-lg px-md py-1.5 text-sm font-code-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all"
             />
-            <SettingsButton icon={Plus} onClick={addSequence} disabled={!name.trim()}>
+            <SettingsButton icon={Plus} onClick={addSequence} disabled={!name.trim() || selected.length === 0}>
               Create
             </SettingsButton>
           </div>
-          {selected.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {selected.map((id) => (
-                <span key={id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[11px] font-code-sm">
-                  {projectsById.get(id)?.name ?? id}
-                </span>
-              ))}
-            </div>
-          )}
+          <p className="mt-2 mb-1.5 font-body-sm text-body-sm text-on-surface-variant">
+            Choose the projects to start, in order.
+            {selected.length > 0 && ` ${selected.length} selected.`}
+          </p>
+          {memberPicker}
         </div>
       )}
     </SettingsSection>

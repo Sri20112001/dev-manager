@@ -4,6 +4,7 @@ import type { HealthStatus, Project, ResourceStats } from "../../types";
 import type { SortKey } from "../ui/searchOptions";
 import { useProjectsStore } from "../../context/ProjectsContext";
 import ProjectCard from "./ProjectCard";
+import { countServices } from "../../utils/projects";
 import { ChevronDown, FolderOpen, Play, Square, Workflow } from "../ui/icons";
 
 interface ProjectGridProps {
@@ -69,6 +70,7 @@ function itemValue(key: SortKey, p: Project): string | number {
 
 function WorkspaceBlock({
   project,
+  depth = 0,
   projectsById,
   health,
   resourceStats,
@@ -80,6 +82,7 @@ function WorkspaceBlock({
   onSetEntryFile,
 }: {
   project: Project;
+  depth?: number;
   projectsById: Map<string, Project>;
   health?: Record<string, HealthStatus>;
   resourceStats?: ResourceStats | null;
@@ -95,7 +98,7 @@ function WorkspaceBlock({
     .map((cid) => projectsById.get(cid))
     .filter((p): p is Project => !!p && p.kind === "service");
 
-  const runningCount = children.filter((c) => c.status === "running").length;
+  const { running: runningCount, total: serviceCount } = countServices(project, projectsById);
   const childWorkspaces = (project.children ?? [])
     .map((cid) => projectsById.get(cid))
     .filter((p): p is Project => !!p && p.kind === "workspace");
@@ -118,7 +121,7 @@ function WorkspaceBlock({
             {project.name}
           </h3>
           <p className="font-label-caps text-[10px] uppercase text-on-surface-variant">
-            Workspace · {runningCount}/{children.length} services running
+            Workspace · {runningCount}/{serviceCount} services running
           </p>
         </button>
         <span
@@ -128,22 +131,27 @@ function WorkspaceBlock({
               : "text-on-surface-variant border-outline-variant/60 bg-surface-variant/40"
           }`}
         >
-          {runningCount}/{children.length}
+          {runningCount}/{serviceCount}
         </span>
       </div>
 
-      {childWorkspaces.length > 0 && (
-        <div className="px-lg py-sm bg-surface-container/40 border-b border-outline-variant/30">
-          {childWorkspaces.map((w) => (
-            <div key={w.id} className="flex items-center gap-2 py-1 text-sm text-on-surface-variant">
-              <ChevronDown className="w-3.5 h-3.5" />
-              <span className="truncate">{w.name}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="p-lg flex flex-col gap-sm">
+      <div className={`flex flex-col gap-sm ${depth > 0 ? "p-sm" : "p-lg"}`}>
+        {childWorkspaces.map((w) => (
+          <WorkspaceBlock
+            key={w.id}
+            project={w}
+            depth={depth + 1}
+            projectsById={projectsById}
+            health={health}
+            resourceStats={resourceStats}
+            busyPorts={busyPorts}
+            onStart={onStart}
+            onStop={onStop}
+            onRestart={onRestart}
+            onInstallDeps={onInstallDeps}
+            onSetEntryFile={onSetEntryFile}
+          />
+        ))}
         {children.map((child) => {
           const s = resourceStats?.processes?.[child.id];
           const conflict =
@@ -166,7 +174,7 @@ function WorkspaceBlock({
             />
           );
         })}
-        {children.length === 0 && (
+        {children.length === 0 && childWorkspaces.length === 0 && (
           <p className="font-body-sm text-body-sm text-on-surface-variant">No services detected in this workspace.</p>
         )}
       </div>
@@ -209,8 +217,9 @@ function GroupSection({
   onStartGroup: (group: string) => Promise<void>;
   onStopGroup: (group: string) => Promise<void>;
 }) {
-  const running = items.filter(isActiveStatus).length;
-  const stopped = items.length - running;
+  const services = items.filter((p) => p.kind === "service");
+  const running = services.filter(isActiveStatus).length;
+  const stopped = services.length - running;
   const byId = new Map(items.map((p) => [p.id, p]));
 
   const sorted = useMemo(() => {
@@ -245,7 +254,7 @@ function GroupSection({
             {group}
           </h2>
           <p className="font-code-sm text-[11px] text-on-surface-variant">
-            {items.length} projects
+            {services.length} projects
             {running > 0 && (
               <>
                 {" "}· <span className="text-tertiary font-semibold">{running} running</span>

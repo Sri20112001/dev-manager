@@ -1,16 +1,16 @@
 mod bridge;
 mod scanner;
 
-use scanner::{service_ids_below, LogEntry, Project, RunningProcess, RUNNING_PROCESSES};
+use scanner::{service_ids_below, startable_ids_below, LogEntry, Project, RunningProcess, RUNNING_PROCESSES};
 use std::collections::HashMap;
 use std::io::BufRead;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, RunEvent,
+    Emitter, Manager, RunEvent, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 
 fn get_settings_path(app: &tauri::AppHandle) -> std::path::PathBuf {
@@ -54,6 +54,62 @@ fn command(program: &str, args: &[&str]) -> std::process::Command {
     cmd
 }
 
+/// Run a full command line through the platform shell. On Windows the line is
+/// passed to `cmd` untouched, so quotes inside it survive.
+fn shell_command(line: &str) -> std::process::Command {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = command("cmd", &[]);
+        cmd.raw_arg(format!("/D /S /C \"{}\"", line));
+        cmd
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        command("sh", &["-c", line])
+    }
+}
+
+/// Put a long-running child in its own process group so `kill_pid_tree` can
+/// stop everything it spawned. Windows tracks the tree itself.
+fn isolate_process_tree(cmd: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+fn open_path(path: &str) -> std::io::Result<std::process::Child> {
+    #[cfg(target_os = "windows")]
+    let program = "explorer";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let program = "xdg-open";
+    command(program, &[path]).spawn()
+}
+
+/// Make `python`, `uvicorn` etc. resolve to the project's virtual environment.
+fn apply_venv(cmd: &mut std::process::Command, project_dir: &str) {
+    let Some(bin) = find_venv_python(project_dir).and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    else {
+        return;
+    };
+    if let Some(venv) = bin.parent() {
+        cmd.env("VIRTUAL_ENV", venv);
+    }
+    let mut paths = vec![bin];
+    if let Some(current) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&current));
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        cmd.env("PATH", joined);
+    }
+}
+
 fn find_venv_python(project_dir: &str) -> Option<std::path::PathBuf> {
     for name in [".venv", "venv"] {
         #[cfg(target_os = "windows")]
@@ -80,7 +136,10 @@ fn build_python_install_command(path: &str) -> String {
     if !venv_dir.exists() {
         parts.push("python -m venv .venv".to_string());
     }
+    #[cfg(target_os = "windows")]
     let pip = format!("{}\\Scripts\\python -m pip", venv);
+    #[cfg(not(target_os = "windows"))]
+    let pip = format!("{}/bin/python -m pip", venv);
     if has_req {
         parts.push(format!("{} install -r requirements.txt", pip));
     } else if has_pyproj {
@@ -92,7 +151,11 @@ fn build_python_install_command(path: &str) -> String {
 }
 
 fn kill_pid_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
     let _ = command("taskkill", &["/PID", &pid.to_string(), "/T", "/F"]).output();
+    // Projects lead their own process group (see `isolate_process_tree`).
+    #[cfg(not(target_os = "windows"))]
+    let _ = command("kill", &["-KILL", "--", &format!("-{}", pid)]).output();
 }
 
 /// OS start time (epoch seconds) of a live process, or `None` if it is gone.
@@ -142,13 +205,26 @@ fn insert_running(
     let _ = scanner::save_runtime(&get_runtime_path(app));
 }
 
-fn remove_running(app: &tauri::AppHandle, project_id: &str) {
-    {
+/// Forget a project's process, but only while `pid` is still the tracked one:
+/// after a quick restart the old process may finish exiting once the new one is
+/// already registered. Returns whether anything was removed.
+fn remove_running(app: &tauri::AppHandle, project_id: &str, pid: u32) -> bool {
+    let tracked = {
         let mut running = RUNNING_PROCESSES.lock().unwrap();
-        running.remove(project_id);
+        let ours = running.get(project_id).is_some_and(|p| p.pid == pid);
+        if ours {
+            running.remove(project_id);
+        }
+        ours
+    };
+    let recorded = scanner::remove_running_record(project_id, pid);
+    if !tracked && !recorded {
+        return false;
     }
-    scanner::remove_running_record(project_id);
     let _ = scanner::save_runtime(&get_runtime_path(app));
+    scanner::record_session_end(project_id, scanner::now_ts());
+    let _ = scanner::save_sessions(&get_sessions_path(app));
+    true
 }
 
 fn show_main_window(app: &tauri::AppHandle) {
@@ -159,7 +235,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn scan_projects() -> Vec<Project> {
     let mut projects = Vec::new();
     let scan_dirs = scanner::get_scan_directories();
@@ -223,6 +299,9 @@ fn scan_projects() -> Vec<Project> {
         if let Some(info) = running.get(&project.id) {
             project.status = "running".to_string();
             project.pid = Some(info.pid);
+            // The port it was really started on, which differs from the
+            // configured one when that was busy.
+            project.port = info.port.or(project.port);
             project.uptime_seconds = Some(info.start_time.elapsed().as_secs_f64());
         }
     }
@@ -239,6 +318,7 @@ fn scan_projects() -> Vec<Project> {
                 if scanner::is_port_open(port) {
                     project.status = "running".to_string();
                     project.pid = Some(rec.pid);
+                    project.port = Some(port);
                     project.uptime_seconds = Some((now - rec.started_at).max(0.0));
                 }
             }
@@ -259,24 +339,34 @@ fn scan_projects() -> Vec<Project> {
         .enumerate()
         .map(|(i, p)| (p.id.clone(), i))
         .collect();
-    for i in 0..projects.len() {
+    // Parents precede their children, so go backwards to resolve nested
+    // workspaces before the ones that contain them.
+    for i in (0..projects.len()).rev() {
         if projects[i].kind != "workspace" || projects[i].children.is_empty() {
             continue;
         }
         let child_ids = projects[i].children.clone();
         let mut running_count = 0usize;
         let mut total = 0usize;
+        let mut any_running = false;
         for cid in &child_ids {
             if let Some(&ci) = ids_by_id.get(cid) {
+                if projects[ci].status != "stopped" {
+                    any_running = true;
+                }
+                // The root's own script is optional: it often starts the services itself.
+                if projects[ci].is_root_script {
+                    continue;
+                }
                 total += 1;
                 if projects[ci].status == "running" {
                     running_count += 1;
                 }
             }
         }
-        projects[i].status = if running_count == total {
+        projects[i].status = if total > 0 && running_count == total {
             "running".to_string()
-        } else if running_count > 0 {
+        } else if any_running {
             "partial".to_string()
         } else {
             "stopped".to_string()
@@ -291,6 +381,7 @@ fn spawn_output_monitor(
     id: String,
     name: String,
     mut child: std::process::Child,
+    is_server: bool,
     on_exit: Option<Box<dyn FnOnce(&tauri::AppHandle, i32, bool) + Send + 'static>>,
 ) {
     let pid = child.id();
@@ -349,6 +440,9 @@ fn spawn_output_monitor(
         if let Some(f) = on_exit {
             f(&app_for_wait, exit_code, requested);
         }
+        if !is_server {
+            return;
+        }
         let _ = app_for_wait.emit("process-exited", serde_json::json!({
             "project_id": id_for_wait,
             "project_name": name_for_wait,
@@ -361,14 +455,9 @@ fn spawn_output_monitor(
 
 fn spawn_process_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
     let app_clone = app.clone();
-    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |app, exit_code, requested| {
-        let mut running = RUNNING_PROCESSES.lock().unwrap();
-        running.remove(&id);
-        drop(running);
-        scanner::remove_running_record(&id);
-        let _ = scanner::save_runtime(&get_runtime_path(app));
-        scanner::record_session_end(&id, scanner::now_ts());
-        let _ = scanner::save_sessions(&get_sessions_path(app));
+    let pid = child.id();
+    spawn_output_monitor(app, id.clone(), name.clone(), child, true, Some(Box::new(move |app, exit_code, requested| {
+        remove_running(app, &id, pid);
         let muted = {
             let settings = scanner::current_settings();
             settings.muted_notifications.contains(&id)
@@ -390,24 +479,39 @@ fn spawn_process_monitor(app: tauri::AppHandle, id: String, name: String, child:
     })));
 }
 
-fn spawn_install_monitor(app: tauri::AppHandle, id: String, name: String, child: std::process::Child) {
-    let app_clone = app.clone();
-    let name_clone = name.clone();
-    spawn_output_monitor(app, id.clone(), name.clone(), child, Some(Box::new(move |_app, _exit, _requested| {
-        let _ = app_clone.emit("install-finished", serde_json::json!({
+/// Stream a one-off task (`task` is `install`, `script` or `command`; `label` is
+/// what ran) and report how it ended.
+fn spawn_task_monitor(
+    app: tauri::AppHandle,
+    id: String,
+    name: String,
+    task: &'static str,
+    label: String,
+    child: std::process::Child,
+) {
+    let project_name = name.clone();
+    let log_id = id.clone();
+    let on_exit = move |app: &tauri::AppHandle, exit_code: i32, _requested: bool| {
+        let _ = app.emit("task-finished", serde_json::json!({
             "project_id": id,
-            "project_name": name_clone,
+            "project_name": project_name,
+            "task": task,
+            "label": label,
+            "exit_code": exit_code,
             "timestamp": scanner::now_ts(),
         }));
-        let muted = scanner::current_settings().muted_notifications.contains(&id);
-        if !muted {
-            let _ = app_clone.notification()
-                .builder()
-                .title("Install finished")
-                .body(format!("Dependencies installed for {}", name_clone))
-                .show();
+        if scanner::current_settings().muted_notifications.contains(&id) {
+            return;
         }
-    })));
+        let (title, body) = match (task, exit_code) {
+            ("install", 0) => ("Install finished", format!("Dependencies installed for {}", project_name)),
+            ("install", c) => ("Install failed", format!("{}: install exited with code {}", project_name, c)),
+            (_, 0) => ("Task finished", format!("{}: {} finished", project_name, label)),
+            (_, c) => ("Task failed", format!("{}: {} exited with code {}", project_name, label, c)),
+        };
+        let _ = app.notification().builder().title(title).body(body).show();
+    };
+    spawn_output_monitor(app, log_id, name, child, false, Some(Box::new(on_exit)));
 }
 
 fn is_already_running(id: &str) -> bool {
@@ -420,8 +524,7 @@ fn is_already_running(id: &str) -> bool {
         .is_some_and(scanner::is_port_open)
 }
 
-fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String> {
-    let projects = scan_projects();
+fn start_project_in(app: &tauri::AppHandle, projects: &[Project], id: &str) -> Result<(), String> {
     let project = projects
         .iter()
         .find(|p| p.id == id)
@@ -429,9 +532,8 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
         .clone();
 
     if project.kind == "workspace" {
-        let service_ids = service_ids_below(&projects, id);
-        for service_id in service_ids {
-            let _ = start_project_internal(app.clone(), &service_id);
+        for service_id in startable_ids_below(projects, id) {
+            let _ = start_project_in(app, projects, &service_id);
         }
         return Ok(());
     }
@@ -473,9 +575,17 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
     }
 
     if let Some(p) = port {
-        if scanner::is_port_open(p) {
-            if let Some(free) = scanner::get_free_port(p + 1) {
+        // Servers started moments ago may not have bound their port yet.
+        let promised: Vec<u16> = RUNNING_PROCESSES
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|r| r.port)
+            .collect();
+        if promised.contains(&p) || scanner::is_port_open(p) {
+            if let Some(free) = scanner::get_free_port(p.saturating_add(1), &promised) {
                 port = Some(free);
+                extra_env.retain(|(k, _)| k != "PORT");
                 extra_env.push(("PORT".to_string(), free.to_string()));
             }
         }
@@ -484,11 +594,16 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
     let mut cmd;
     let ov = settings.overrides.get(id);
     let custom_command = ov.and_then(|o| o.start_command.clone());
-    let entry_command = ov
-        .and_then(|o| o.entry_file.clone())
-        .map(|f| scanner::resolve_run_command(&project.runtime, std::path::Path::new(&cwd), &f));
+    let entry_command = ov.and_then(|o| o.entry_file.clone()).map(|f| {
+        let line = scanner::resolve_run_command(&project.runtime, std::path::Path::new(&cwd), &f);
+        match port {
+            // uvicorn ignores PORT.
+            Some(p) if line.contains("-m uvicorn ") => format!("{} --port {}", line, p),
+            _ => line,
+        }
+    });
     if let Some(start_cmd) = custom_command.or(entry_command) {
-        cmd = command("cmd", &["/c", start_cmd.as_str()]);
+        cmd = shell_command(&start_cmd);
         if let Some(p) = port {
             if !extra_env.iter().any(|(k, _)| k == "PORT") {
                 extra_env.push(("PORT".to_string(), p.to_string()));
@@ -502,29 +617,27 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
         if let Some(p) = port {
             cmd.arg("--port").arg(p.to_string());
         }
-    } else if project.runtime == "go" {
-        cmd = command("cmd", &["/c", &script]);
-    } else if project.runtime == "rust" {
-        cmd = command("cmd", &["/c", &script]);
-        if let Some(p) = port {
-            if script.starts_with("trunk") {
-                cmd.arg("--port").arg(p.to_string());
-            }
-        }
-    } else if project.runtime == "tauri" {
-        // Launch the desktop app: `npm run tauri dev` (the `tauri` script).
-        let cmd_str = if script == "tauri" {
-            "npm run tauri dev".to_string()
-        } else {
-            format!("npm run {}", script)
-        };
-        cmd = command("cmd", &["/c", cmd_str.as_str()]);
     } else {
-        cmd = command("cmd", &["/c", "npm", "run", &script]);
-        if let Some(p) = port {
-            cmd.arg("--").arg("--port").arg(p.to_string());
-        }
+        let line = match project.runtime.as_str() {
+            "go" => script.clone(),
+            "rust" => match port {
+                Some(p) if script.starts_with("trunk") => format!("{} --port {}", script, p),
+                _ => script.clone(),
+            },
+            // Launch the desktop app: `npm run tauri dev` (the `tauri` script).
+            "tauri" if script == "tauri" => "npm run tauri dev".to_string(),
+            "tauri" => format!("npm run {}", script),
+            _ => match port {
+                Some(p) => format!("npm run {} -- --port {}", script, p),
+                None => format!("npm run {}", script),
+            },
+        };
+        cmd = shell_command(&line);
     }
+    if project.runtime == "python" {
+        apply_venv(&mut cmd, &cwd);
+    }
+    isolate_process_tree(&mut cmd);
     for (k, v) in &extra_env {
         cmd.env(k, v);
     }
@@ -537,11 +650,11 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
         .map_err(|e| format!("Failed to start: {}", e))?;
 
     let pid = child.id();
-    insert_running(&app, id, pid, port);
+    insert_running(app, id, pid, port);
     scanner::record_run(id, scanner::now_ts());
     scanner::record_session_start(id, scanner::now_ts());
-    let _ = scanner::save_history(&get_history_path(&app));
-    let _ = scanner::save_sessions(&get_sessions_path(&app));
+    let _ = scanner::save_history(&get_history_path(app));
+    let _ = scanner::save_sessions(&get_sessions_path(app));
 
     let ts = scanner::now_ts();
     let _ = app.emit("process-started", serde_json::json!({
@@ -552,91 +665,103 @@ fn start_project_internal(app: tauri::AppHandle, id: &str) -> Result<(), String>
         "timestamp": ts,
     }));
 
-    spawn_process_monitor(app, id.to_string(), project.name, child);
+    spawn_process_monitor(app.clone(), id.to_string(), project.name, child);
 
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn start_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    start_project_internal(app, &id)
+    start_project_in(&app, &scan_projects(), &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let projects = scan_projects();
+    stop_project_in(&app, &scan_projects(), &id)
+}
+
+fn stop_project_in(app: &tauri::AppHandle, projects: &[Project], id: &str) -> Result<(), String> {
     let project = projects
         .iter()
         .find(|p| p.id == id)
         .ok_or("Project not found")?;
     if project.kind == "workspace" {
-        let service_ids = service_ids_below(&projects, &id);
-        for service_id in service_ids {
-            let _ = stop_project(app.clone(), service_id);
+        for service_id in service_ids_below(projects, id) {
+            let _ = stop_service(app, &service_id);
         }
         return Ok(());
     }
-    let pid = {
-        let mut running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        running.remove(&id).map(|p| p.pid)
-    };
-    match pid {
-        Some(p) => {
-            REQUESTED_STOPS.lock().unwrap().insert(p);
-            kill_pid_tree(p);
+    stop_service(app, id)
+}
+
+fn stop_service(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    let tracked = RUNNING_PROCESSES.lock().unwrap().get(id).map(|p| p.pid);
+    let pid = match tracked {
+        Some(pid) => {
+            REQUESTED_STOPS.lock().unwrap().insert(pid);
+            kill_pid_tree(pid);
+            pid
         }
         None => {
             let rec = scanner::running_records()
-                .get(&id)
+                .get(id)
                 .cloned()
                 .ok_or("Project is not running")?;
             if record_is_ours(&rec) {
                 kill_pid_tree(rec.pid);
             }
+            rec.pid
         }
-    }
-    remove_running(&app, &id);
+    };
+    remove_running(app, id, pid);
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn restart_project(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let projects = scan_projects();
     let project = projects
         .iter()
         .find(|p| p.id == id)
         .ok_or("Project not found")?;
-    if project.kind == "workspace" {
-        let service_ids = service_ids_below(&projects, &id);
-        let running_ids: Vec<String> = service_ids
+    let is_workspace = project.kind == "workspace";
+    let running_ids: Vec<String> = service_ids_below(&projects, &id)
+        .into_iter()
+        .filter(|sid| is_already_running(sid))
+        .collect();
+
+    let ports: Vec<u16> = {
+        let running = RUNNING_PROCESSES.lock().unwrap();
+        running_ids
             .iter()
-            .filter(|sid| RUNNING_PROCESSES.lock().map_err(|e| e.to_string()).map(|r| r.contains_key(*sid)).unwrap_or(false))
-            .cloned()
-            .collect();
-        if running_ids.is_empty() {
-            return Ok(());
-        }
-        for service_id in &running_ids {
-            let _ = stop_project(app.clone(), service_id.clone());
-        }
+            .filter_map(|sid| running.get(sid).and_then(|p| p.port))
+            .collect()
+    };
+    for service_id in &running_ids {
+        stop_service(&app, service_id)?;
+    }
+    if !running_ids.is_empty() {
+        // Give the old servers a moment to release their ports, so the new ones
+        // come back on the same address.
         std::thread::sleep(std::time::Duration::from_millis(500));
-        for service_id in running_ids {
-            let _ = start_project(app.clone(), service_id);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline
+            && ports.iter().any(|p| scanner::is_port_open(*p))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    if is_workspace {
+        for service_id in &running_ids {
+            let _ = start_project_in(&app, &projects, service_id);
         }
         return Ok(());
     }
-    {
-        let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        if running.contains_key(&id) {
-            drop(running);
-            stop_project(app.clone(), id.clone())?;
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
-    }
-    start_project(app, id)
+    start_project_in(&app, &projects, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn install_deps(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let projects = scan_projects();
     let project = projects
@@ -658,7 +783,7 @@ fn install_deps(app: tauri::AppHandle, id: String) -> Result<(), String> {
         "npm install".to_string()
     };
 
-    let child = command("cmd", &["/c", &install_cmd])
+    let child = shell_command(&install_cmd)
         .current_dir(&project.path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -672,13 +797,13 @@ fn install_deps(app: tauri::AppHandle, id: String) -> Result<(), String> {
         "timestamp": ts,
     }));
 
-    spawn_install_monitor(app, id, project.name, child);
+    spawn_task_monitor(app, id, project.name, "install", install_cmd, child);
     Ok(())
 }
 
 /// Check whether a project's dependencies appear to be installed, based on
 /// runtime-specific markers (node_modules, venv, target dir, go.sum).
-#[tauri::command]
+#[tauri::command(async)]
 fn get_dependency_status(id: String) -> Result<serde_json::Value, String> {
     let projects = scan_projects();
     let project = projects
@@ -764,7 +889,7 @@ fn get_project_sessions(id: String) -> Vec<serde_json::Value> {
 
 /// Start every project in a named sequence, in order (short delay between
 /// starts to avoid port races).
-#[tauri::command]
+#[tauri::command(async)]
 fn run_sequence(app: tauri::AppHandle, name: String) -> Result<(), String> {
     let settings = scanner::current_settings();
     let ids = settings
@@ -776,18 +901,8 @@ fn run_sequence(app: tauri::AppHandle, name: String) -> Result<(), String> {
         return Err("Sequence is empty".to_string());
     }
     let projects = scan_projects();
-    let by_id: HashMap<String, Project> = projects.iter().map(|p| (p.id.clone(), p.clone())).collect();
     for id in ids {
-        if let Some(p) = by_id.get(&id) {
-            if p.kind == "workspace" {
-                let service_ids = service_ids_below(&projects, &id);
-                for sid in service_ids {
-                    let _ = start_project_internal(app.clone(), &sid);
-                }
-            } else {
-                let _ = start_project_internal(app.clone(), &id);
-            }
-        }
+        let _ = start_project_in(&app, &projects, &id);
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
     let _ = app.emit("sequence-started", serde_json::json!({ "name": name }));
@@ -797,7 +912,7 @@ fn run_sequence(app: tauri::AppHandle, name: String) -> Result<(), String> {
 /// Produce an `.env`-style export of a project's resolved environment
 /// (override env vars plus PORT). Returns the file contents as a string so
 /// the frontend can copy or save it.
-#[tauri::command]
+#[tauri::command(async)]
 fn export_env(id: String) -> Result<String, String> {
     let projects = scan_projects();
     let project = projects
@@ -831,7 +946,7 @@ fn export_env(id: String) -> Result<String, String> {
 }
 
 /// Detect Docker-related files (Dockerfile / docker-compose.yml) in a project.
-#[tauri::command]
+#[tauri::command(async)]
 fn get_docker_status(id: String) -> Result<serde_json::Value, String> {
     let projects = scan_projects();
     let project = projects
@@ -852,7 +967,7 @@ fn get_docker_status(id: String) -> Result<serde_json::Value, String> {
 /// Launch an arbitrary npm-style script (e.g. `build`, `test`) in a project
 /// and stream its output to the log console. Does not mark the project as
 /// "running" (it is a one-off task, not a dev server).
-#[tauri::command]
+#[tauri::command(async)]
 fn run_script(app: tauri::AppHandle, id: String, script: String) -> Result<(), String> {
     let projects = scan_projects();
     let project = projects
@@ -868,7 +983,7 @@ fn run_script(app: tauri::AppHandle, id: String, script: String) -> Result<(), S
     }
 
     let run_cmd = format!("npm run {}", script);
-    let child = command("cmd", &["/c", &run_cmd])
+    let child = shell_command(&run_cmd)
         .current_dir(&project.path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -882,13 +997,13 @@ fn run_script(app: tauri::AppHandle, id: String, script: String) -> Result<(), S
         "timestamp": scanner::now_ts(),
     }));
 
-    spawn_install_monitor(app, id, project.name, child);
+    spawn_task_monitor(app, id, project.name, "script", run_cmd, child);
     Ok(())
 }
 
 /// Run a pinned quick command for a project (`settings.quick_commands[id]`),
 /// streaming output to the log console. One-off task, not a tracked server.
-#[tauri::command]
+#[tauri::command(async)]
 fn run_quick_command(app: tauri::AppHandle, id: String, command_str: String) -> Result<(), String> {
     let projects = scan_projects();
     let project = projects
@@ -903,7 +1018,11 @@ fn run_quick_command(app: tauri::AppHandle, id: String, command_str: String) -> 
         return Err("Command is empty".to_string());
     }
 
-    let child = command("cmd", &["/c", &command_str])
+    let mut cmd = shell_command(&command_str);
+    if project.runtime == "python" {
+        apply_venv(&mut cmd, &project.path);
+    }
+    let child = cmd
         .current_dir(&project.path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -917,16 +1036,34 @@ fn run_quick_command(app: tauri::AppHandle, id: String, command_str: String) -> 
         "timestamp": scanner::now_ts(),
     }));
 
-    spawn_install_monitor(app, id, project.name, child);
+    spawn_task_monitor(app, id, project.name, "command", command_str, child);
     Ok(())
 }
 
+fn running_count() -> usize {
+    let mut ids: std::collections::HashSet<String> =
+        RUNNING_PROCESSES.lock().unwrap().keys().cloned().collect();
+    ids.extend(scanner::running_records().into_keys());
+    ids.len()
+}
+
+/// Quit, stopping every running project (see `RunEvent::Exit`).
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 fn stop_all_internal(app: &tauri::AppHandle) {
-    let procs: Vec<u32> = {
+    let (ids, procs): (Vec<String>, Vec<u32>) = {
         let mut running = RUNNING_PROCESSES.lock().unwrap();
-        running.drain().map(|(_, p)| p.pid).collect()
+        running.drain().map(|(id, p)| (id, p.pid)).unzip()
     };
     let records = scanner::running_records();
+    let now = scanner::now_ts();
+    for id in ids.iter().chain(records.keys()) {
+        scanner::record_session_end(id, now);
+    }
+    let _ = scanner::save_sessions(&get_sessions_path(app));
     for (_, rec) in records {
         if !procs.contains(&rec.pid) && record_is_ours(&rec) {
             kill_pid_tree(rec.pid);
@@ -940,33 +1077,24 @@ fn stop_all_internal(app: &tauri::AppHandle) {
     let _ = scanner::save_runtime(&get_runtime_path(app));
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn start_all(app: tauri::AppHandle) -> Result<(), String> {
     let projects = scan_projects();
-    for project in projects {
-        if project.kind == "workspace" {
-            continue;
-        }
-        if project.status == "stopped" {
-            {
-                let running = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-                if running.contains_key(&project.id) {
-                    continue;
-                }
-            }
-            let _ = start_project_internal(app.clone(), &project.id);
+    for project in &projects {
+        if project.kind == "service" && !project.is_root_script && project.status == "stopped" {
+            let _ = start_project_in(&app, &projects, &project.id);
         }
     }
-Ok(())
+    Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_all(app: tauri::AppHandle) -> Result<(), String> {
     stop_all_internal(&app);
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn check_health(id: String) -> Result<String, String> {
     let running_info = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?.get(&id).cloned();
     if let Some(info) = running_info {
@@ -991,7 +1119,7 @@ fn check_health(id: String) -> Result<String, String> {
     Ok("stopped".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_subdirectories(path: String) -> Result<Vec<String>, String> {
     let entries = std::fs::read_dir(&path).map_err(|e| e.to_string())?;
     let mut dirs = Vec::new();
@@ -1016,9 +1144,46 @@ fn get_settings(app: tauri::AppHandle) -> scanner::AppSettings {
     scanner::load_settings(&path)
 }
 
+/// Make `keys` (e.g. `Ctrl+Alt+D`) the only global shortcut. Empty turns it off.
+fn register_shortcut(app: &tauri::AppHandle, keys: &str) -> Result<(), String> {
+    let keys = keys.trim();
+    let parsed = if keys.is_empty() {
+        None
+    } else {
+        let shortcut: Shortcut = keys
+            .parse()
+            .map_err(|e| format!("\"{}\" isn't a valid shortcut: {}", keys, e))?;
+        if shortcut.mods.is_empty() {
+            return Err(format!("\"{}\" needs Ctrl, Alt or Shift, or it would block that key in every app", keys));
+        }
+        Some(shortcut)
+    };
+    let manager = app.global_shortcut();
+    let _ = manager.unregister_all();
+    if let Some(shortcut) = parsed {
+        manager
+            .register(shortcut)
+            .map_err(|e| format!("The shortcut {} is unavailable: {}", keys, e))?;
+    }
+    Ok(())
+}
+
+/// Problem found while loading settings, if any, so the UI can show it once.
+#[tauri::command]
+fn take_settings_warning() -> Option<String> {
+    scanner::take_settings_warning()
+}
+
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, settings: scanner::AppSettings) -> Result<(), String> {
     let path = get_settings_path(&app);
+    let previous = scanner::current_settings().global_shortcut;
+    if settings.global_shortcut != previous {
+        if let Err(e) = register_shortcut(&app, &settings.global_shortcut) {
+            let _ = register_shortcut(&app, &previous);
+            return Err(e);
+        }
+    }
     scanner::save_settings(&path, &settings)?;
     let _ = app.emit("settings-changed", ());
     Ok(())
@@ -1026,8 +1191,7 @@ fn save_settings(app: tauri::AppHandle, settings: scanner::AppSettings) -> Resul
 
 #[tauri::command]
 fn open_in_explorer(path: String) -> Result<(), String> {
-    let _ = command("explorer", &[&path])
-        .spawn()
+    let _ = open_path(&path)
         .map_err(|e| format!("Failed to open explorer: {}", e))?;
     Ok(())
 }
@@ -1077,7 +1241,7 @@ fn open_url(url: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = command("xdg-open", &[&url]).spawn();
+        open_path(&url).map_err(|e| format!("Failed to open url: {}", e))?;
     }
     Ok(())
 }
@@ -1102,8 +1266,7 @@ fn get_logs_dir(_app: tauri::AppHandle) -> Result<String, String> {
 #[tauri::command]
 fn open_logs_folder(_app: tauri::AppHandle) -> Result<(), String> {
     if let Some(dir) = scanner::get_logs_dir() {
-        let _ = command("explorer", &[&dir.to_string_lossy()])
-            .spawn()
+        let _ = open_path(&dir.to_string_lossy())
             .map_err(|e| format!("Failed to open logs folder: {}", e))?;
     }
     Ok(())
@@ -1218,7 +1381,7 @@ fn collect_gpu() -> Option<GpuStats> {
             #[cfg(target_os = "windows")]
             let util_by_pid = collect_gpu_util_by_pid();
             #[cfg(not(target_os = "windows"))]
-            let util_by_pid = HashMap::new();
+            let util_by_pid: HashMap<u32, f32> = HashMap::new();
             if let Some(proc_out) = run_capture(
                 "nvidia-smi",
                 &[
@@ -1306,7 +1469,7 @@ fn collect_gpu() -> Option<GpuStats> {
     None
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_resource_stats() -> ResourceStats {
     let mut sys = SYSINFO.lock().unwrap();
     sys.refresh_cpu_usage();
@@ -1322,17 +1485,42 @@ fn get_resource_stats() -> ResourceStats {
         let running = RUNNING_PROCESSES.lock().unwrap();
         running.iter().map(|(k, v)| (k.clone(), v.pid)).collect()
     };
-    for (id, pid) in running {
-        if let Some(proc) = sys.process(sysinfo::Pid::from_u32(pid)) {
-            processes.insert(
-                id,
-                ProcessStat {
-                    pid,
-                    cpu: proc.cpu_usage(),
-                    memory: proc.memory(),
-                },
-            );
+    // The tracked process is only the shell wrapper; the server is one of its
+    // descendants, so add up the whole tree.
+    let mut children: HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> = HashMap::new();
+    for (pid, proc) in sys.processes() {
+        // On Linux sysinfo also lists threads, which share their process's memory.
+        if proc.thread_kind().is_some() {
+            continue;
         }
+        if let Some(parent) = proc.parent() {
+            children.entry(parent).or_default().push(*pid);
+        }
+    }
+    for (id, pid) in running {
+        let root = sysinfo::Pid::from_u32(pid);
+        let Some(root_proc) = sys.process(root) else {
+            continue;
+        };
+        let (mut cpu, mut memory) = (0.0, 0);
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![root];
+        while let Some(next) = stack.pop() {
+            let Some(proc) = sys.process(next) else {
+                continue;
+            };
+            // Windows keeps a dead parent's PID, which may since have been
+            // reused, so a real descendant can't be older than the root.
+            if proc.start_time() < root_proc.start_time() || !seen.insert(next) {
+                continue;
+            }
+            cpu += proc.cpu_usage();
+            memory += proc.memory();
+            if let Some(kids) = children.get(&next) {
+                stack.extend(kids);
+            }
+        }
+        processes.insert(id, ProcessStat { pid, cpu, memory });
     }
 
     ResourceStats {
@@ -1425,11 +1613,14 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
+            // Menu events arrive on the main thread; these can take a while.
             "start_all" => {
-                let _ = start_all(app.clone());
+                let app = app.clone();
+                std::thread::spawn(move || start_all(app));
             }
             "stop_all" => {
-                let _ = stop_all(app.clone());
+                let app = app.clone();
+                std::thread::spawn(move || stop_all(app));
             }
             "quit" => {
                 let handle = app.clone();
@@ -1500,29 +1691,45 @@ pub fn run() {
 
             let settings = scanner::current_settings();
             spawn_gpu_sampler();
-            for id in &settings.auto_start {
-                let _ = start_project_internal(handle.clone(), id);
-            }
-            for group in &settings.auto_start_groups {
-                let group_projects: Vec<String> = projects
-                    .iter()
-                    .filter(|p| p.group == *group && p.kind == "service")
-                    .map(|p| p.id.clone())
-                    .collect();
-                for id in group_projects {
-                    let _ = start_project_internal(handle.clone(), &id);
+            let start_handle = handle.clone();
+            let shortcut = settings.global_shortcut.clone();
+            std::thread::spawn(move || {
+                for id in &settings.auto_start {
+                    let _ = start_project_in(&start_handle, &projects, id);
                 }
-            }
+                for group in &settings.auto_start_groups {
+                    for p in projects
+                        .iter()
+                        .filter(|p| p.group == *group && p.kind == "service" && !p.is_root_script)
+                    {
+                        let _ = start_project_in(&start_handle, &projects, &p.id);
+                    }
+                }
+            });
             let _ = build_tray(app);
             // Another app may already own this shortcut; that must not stop launch.
-            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyS);
-            if let Err(e) = app.global_shortcut().register(shortcut) {
-                eprintln!("global shortcut Ctrl+Shift+S unavailable: {}", e);
+            if let Err(e) = register_shortcut(&handle, &shortcut) {
+                eprintln!("{}", e);
             }
             bridge::start(handle.clone());
             Ok(())
         })
+        .on_window_event(|window, event| {
+            // Closing quits DevDock, which stops every server. Ask first when
+            // some are running; the page answers with hide() or quit_app.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let count = running_count();
+                if count > 0 {
+                    api.prevent_close();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    let _ = window.emit("close-requested", count);
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            quit_app,
+            take_settings_warning,
             scan_projects,
             start_project,
             stop_project,

@@ -10,12 +10,14 @@ import { useProjects, useProjectsStore } from "../../context/ProjectsContext";
 import { useTheme, useThemeStore } from "../../context/ThemeContext";
 import { useWindowState } from "../../hooks/useWindowState";
 import { useToast } from "../ui/Toast";
+import ConfirmDialog from "../ui/ConfirmDialog";
 import SplashScreen from "../ui/SplashScreen";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { HealthStatus, ResourceStats } from "../../types";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { HealthStatus, ResourceStats, TaskFinished } from "../../types";
 
 const Shell = () => {
   const { projects, loading, loadProjects } = useProjects();
@@ -23,6 +25,7 @@ const Shell = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [closeCount, setCloseCount] = useState(0);
   const [minSplashDone, setMinSplashDone] = useState(false);
 
   useWindowState();
@@ -56,7 +59,7 @@ const Shell = () => {
     return () => clearTimeout(t);
   }, []);
 
-  const running = projects.filter((p) => p.status === "running");
+  const running = projects.filter((p) => p.kind === "service" && p.status === "running");
   const runningKey = running.map((p) => p.id).join("|");
   const margin = sidebarOpen ? "ml-60" : "ml-16";
 
@@ -82,6 +85,19 @@ const Shell = () => {
       loadProjects();
     });
     const unlistenSettings = listen("settings-changed", loadProjects);
+    const unlistenTask = listen<TaskFinished>("task-finished", ({ payload }) => {
+      const ok = payload.exit_code === 0;
+      const what =
+        payload.task === "install"
+          ? ok ? "Dependencies installed" : `Install failed with exit code ${payload.exit_code}`
+          : ok ? `${payload.label} finished` : `${payload.label} failed with exit code ${payload.exit_code}`;
+      toast(ok ? "success" : "error", `${payload.project_name}: ${what}`);
+    });
+    const unlistenClose = listen<number>("close-requested", ({ payload }) => setCloseCount(payload));
+
+    invoke<string | null>("take_settings_warning")
+      .then((warning) => warning && toast("error", warning, 20000))
+      .catch(() => undefined);
 
     const pollStats = async () => {
       try {
@@ -103,6 +119,8 @@ const Shell = () => {
       unlistenStarted.then((fn) => fn());
       unlistenExited.then((fn) => fn());
       unlistenSettings.then((fn) => fn());
+      unlistenTask.then((fn) => fn());
+      unlistenClose.then((fn) => fn());
     };
   }, [loadProjects, toast, checkForAlerts]);
 
@@ -183,6 +201,19 @@ const Shell = () => {
           <Route path="/settings" element={<Settings />} />
         </Routes>
       </main>
+      <ConfirmDialog
+        open={closeCount > 0}
+        title="Quit DevDock?"
+        message={`Quitting stops ${closeCount === 1 ? "the running server" : `all ${closeCount} running servers`}. You can keep DevDock in the tray instead.`}
+        confirmLabel="Stop and Quit"
+        onConfirm={() => invoke("quit_app")}
+        secondaryLabel="Keep in Tray"
+        onSecondary={() => {
+          setCloseCount(0);
+          getCurrentWindow().hide();
+        }}
+        onCancel={() => setCloseCount(0)}
+      />
     </div>
   );
 };

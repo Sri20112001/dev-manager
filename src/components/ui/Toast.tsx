@@ -10,7 +10,7 @@ interface Toast {
 }
 
 interface ToastContextValue {
-  toast: (type: ToastType, message: string) => void;
+  toast: (type: ToastType, message: string, durationMs?: number) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -20,10 +20,10 @@ let idCounter = 0;
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const toast = useCallback((type: ToastType, message: string) => {
+  const toast = useCallback((type: ToastType, message: string, durationMs = 4000) => {
     const id = ++idCounter;
     setToasts((t) => [...t, { id, type, message }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4000);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), durationMs);
   }, []);
 
   const tone = (type: ToastType) => {
@@ -40,7 +40,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+      <div className="fixed bottom-4 right-4 z-50 flex max-w-md flex-col gap-2">
         {toasts.map((t) => (
           <div
             key={t.id}
@@ -48,13 +48,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             style={{ animation: "toast-in 0.2s ease-out" }}
           >
             {t.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
             ) : t.type === "error" ? (
-              <AlertCircle className="w-4 h-4" />
+              <AlertCircle className="w-4 h-4 shrink-0" />
             ) : (
-              <Info className="w-4 h-4" />
+              <Info className="w-4 h-4 shrink-0" />
             )}
-            {t.message}
+            <span className="min-w-0 break-words">{t.message}</span>
           </div>
         ))}
       </div>

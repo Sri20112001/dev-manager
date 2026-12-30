@@ -7,6 +7,7 @@ import { ArrowLeft, Rocket, RefreshCw, Square, ExternalLink, Play, Download, Bel
 interface ProjectDetailHeaderProps {
   project: Project;
   isRunning: boolean;
+  uptime: number | null;
   installing: boolean;
   autoStart: boolean;
   notify: boolean;
@@ -23,6 +24,7 @@ interface ProjectDetailHeaderProps {
 export default function ProjectDetailHeader({
   project,
   isRunning,
+  uptime,
   installing,
   autoStart,
   notify,
@@ -72,7 +74,7 @@ export default function ProjectDetailHeader({
                 <Badge tone="primary">{project.framework}</Badge>
                 {isRunning ? (
                   <Badge tone="success" dot>
-                    {project.uptime_seconds != null ? `Running · ${formatUptime(project.uptime_seconds)}` : "Running"}
+                    {uptime != null ? `Running · ${formatUptime(uptime)}` : "Running"}
                   </Badge>
                 ) : (
                   <Badge tone="neutral" dot>

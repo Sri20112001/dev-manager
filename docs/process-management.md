@@ -67,7 +67,7 @@ The waiter thread also emits a `process-exited` event.
   - `-e .` when only `pyproject.toml` exists,
   - otherwise a bare `pip install`.
 
-The child runs through `spawn_install_monitor`, which emits `install-started`, then `install-finished` + a notification when the process completes.
+The child runs through `spawn_task_monitor`, which emits `task-finished` with the exit code + a notification when the process completes.
 
 ## Batch Operations
 

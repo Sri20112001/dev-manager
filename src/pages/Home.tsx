@@ -11,15 +11,17 @@ import { formatMemory } from "../utils/format";
 import { Folder, PlayCircle, StopCircle, AppWindow } from "../components/ui/icons";
 
 export default function Home() {
-  const { projects, loading, resourceStats } = useProjects();
+  const { projects: allProjects, loading, health, resourceStats } = useProjects();
 
+  // Workspaces only group services, so counting them would make the totals disagree.
+  const projects = useMemo(() => allProjects.filter((p) => p.kind === "service"), [allProjects]);
   const total = projects.length;
-  const running = projects.filter((p) => p.kind === "service" && p.status === "running");
-  const stopped = projects.filter((p) => p.kind === "service" && p.status !== "running");
+  const running = projects.filter((p) => p.status === "running");
+  const stopped = projects.filter((p) => p.status !== "running");
   const previouslyRun = stopped
     .filter((p) => p.last_run != null)
     .sort((a, b) => (b.last_run ?? 0) - (a.last_run ?? 0));
-  const ready = running.filter((p) => p.port).length;
+  const ready = running.filter((p) => health[p.id] === "ready").length;
 
   const systemCpu = resourceStats?.system_cpu ?? 0;
   const totalMem = resourceStats?.total_memory ?? 0;
@@ -97,7 +99,7 @@ export default function Home() {
         <FrameworkBreakdown loading={loading} frameworks={frameworks} maxCount={maxFrameworkCount} />
       </div>
 
-      <RunningProjectsList running={running} />
+      <RunningProjectsList running={running} health={health} />
       <RecentlyRunList projects={previouslyRun} />
     </div>
   );

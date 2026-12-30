@@ -126,8 +126,9 @@ export default function Project() {
     return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
   }, [filtered]);
 
-  const runningCount = projects.filter((p) => p.status === "running" || p.status === "partial").length;
-  const stoppedCount = projects.length - runningCount;
+  const services = projects.filter((p) => p.kind === "service");
+  const runningCount = services.filter((p) => p.status === "running").length;
+  const stoppedCount = services.length - runningCount;
 
   const handleStart = async (id: string) => {
     const ok = await startProject(id);
@@ -204,14 +205,28 @@ export default function Project() {
     if (!ok) toast("error", "Failed to stop all projects");
   };
 
+  // Starting or stopping a workspace already covers everything inside it.
+  const withoutNested = (targets: Project[]) => {
+    const ids = new Set(targets.map((p) => p.id));
+    const parents = new Map(projects.map((p) => [p.id, p.parent_id]));
+    return targets.filter((p) => {
+      for (let up = p.parent_id; up; up = parents.get(up) ?? null) if (ids.has(up)) return false;
+      return true;
+    });
+  };
+
   const startGroup = async (group: string) => {
-    const targets = filtered.filter((p) => p.group === group && p.status === "stopped");
+    const targets = withoutNested(
+      filtered.filter((p) => p.group === group && p.status === "stopped" && !p.is_root_script)
+    );
     for (const p of targets) {
       if (!(await startProject(p.id))) toast("error", `Failed to start ${p.name}`);
     }
   };
   const stopGroup = async (group: string) => {
-    const targets = filtered.filter((p) => p.group === group && (p.status === "running" || p.status === "partial"));
+    const targets = withoutNested(
+      filtered.filter((p) => p.group === group && (p.status === "running" || p.status === "partial"))
+    );
     for (const p of targets) {
       if (!(await stopProject(p.id))) toast("error", `Failed to stop ${p.name}`);
     }
@@ -231,10 +246,10 @@ export default function Project() {
     <div className="flex flex-col gap-xl">
       <ProjectHero
         stats={{
-          total: projects.length,
+          total: services.length,
           running: runningCount,
           stopped: stoppedCount,
-          frameworks: frameworks.length,
+          frameworks: new Set(services.map((p) => p.framework)).size,
         }}
         search={search}
         onSearchChange={setSearch}

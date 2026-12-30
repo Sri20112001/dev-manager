@@ -8,6 +8,8 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
+  secondaryLabel?: string;
+  onSecondary?: () => void;
 }
 
 export default function ConfirmDialog({
@@ -17,6 +19,8 @@ export default function ConfirmDialog({
   confirmLabel = "Confirm",
   onConfirm,
   onCancel,
+  secondaryLabel,
+  onSecondary,
 }: ConfirmDialogProps) {
   if (!open) return null;
   return (
@@ -39,6 +43,11 @@ export default function ConfirmDialog({
           <Button variant="outline" onClick={onCancel}>
             Cancel
           </Button>
+          {secondaryLabel && (
+            <Button variant="outline" onClick={onSecondary}>
+              {secondaryLabel}
+            </Button>
+          )}
           <Button variant="danger" onClick={onConfirm}>
             {confirmLabel}
           </Button>

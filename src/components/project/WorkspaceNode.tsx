@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import type { HealthStatus, Project, ResourceStats } from "../../types";
 import { compactMemory } from "../../utils/format";
+import { countServices } from "../../utils/projects";
 import ProjectRow from "./ProjectRow";
 import { ChevronRight, Folder, Play, RefreshCw, Square, Terminal } from "../ui/icons";
 
@@ -47,8 +48,7 @@ export default function WorkspaceNode({
     .map((cid) => projectsById.get(cid))
     .filter((p): p is Project => !!p && p.kind === "workspace");
 
-  const runningCount = children.filter((c) => c.status === "running").length;
-  const totalSvc = children.length;
+  const { running: runningCount, total: totalSvc } = countServices(project, projectsById);
   const stats = children
     .map((c) => resourceStats?.processes?.[c.id])
     .filter((s): s is NonNullable<ResourceStats["processes"][string]> => !!s);

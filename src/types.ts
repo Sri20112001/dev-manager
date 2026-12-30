@@ -20,6 +20,8 @@ export interface Project {
   service_type: ServiceType;
   parent_id: string | null;
   children: string[];
+  /** A workspace directory's own dev script. Bulk starts skip it. */
+  is_root_script?: boolean;
   dev_script: string;
   run_command: string;
   available_scripts: string[];
@@ -71,6 +73,8 @@ export interface AppSettings {
   auto_start_groups?: string[];
   quick_commands?: Record<string, string[]>;
   sequences?: Record<string, string[]>;
+  /** System-wide shortcut that shows the window. Empty turns it off. */
+  global_shortcut?: string;
 }
 
 export interface ProcessStat {
@@ -109,4 +113,13 @@ export interface BridgeStatus {
   port: number | null;
   token: string | null;
   app_version: string;
+}
+
+/** Payload of `task-finished`: a one-off install, script or quick command ended. */
+export interface TaskFinished {
+  project_id: string;
+  project_name: string;
+  task: "install" | "script" | "command";
+  label: string;
+  exit_code: number;
 }

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "../../context/ThemeContext";
 import SettingsSection from "./SettingsSection";
 import SettingsButton from "./SettingsButton";
+import TextField from "./TextField";
 import { Palette, SlidersHorizontal, FolderArchive, Moon, Sun, Check, Activity, Cpu } from "../ui/icons";
 
 export const ACCENTS = [
@@ -18,12 +19,20 @@ export const ACCENTS = [
 type AccentId = (typeof ACCENTS)[number]["id"];
 
 interface AppearanceSectionProps {
+  shortcut: string;
+  onShortcutChange: (value: string) => void;
   autostart: boolean;
   onToggleAutostart: () => Promise<void>;
   onError: (message: string) => void;
 }
 
-export default function AppearanceSection({ autostart, onToggleAutostart, onError }: AppearanceSectionProps) {
+export default function AppearanceSection({
+  shortcut,
+  onShortcutChange,
+  autostart,
+  onToggleAutostart,
+  onError,
+}: AppearanceSectionProps) {
   const { theme, accent, setTheme, setAccent } = useTheme();
   const [logsDir, setLogsDir] = useState<string | null>(null);
 
@@ -89,7 +98,7 @@ export default function AppearanceSection({ autostart, onToggleAutostart, onErro
           <div className="flex items-center justify-between gap-md py-sm">
             <div>
               <p className="font-body-md text-on-surface font-medium">Launch at startup</p>
-              <p className="font-body-sm text-on-surface-variant">Start DevDock when Windows logs in.</p>
+              <p className="font-body-sm text-on-surface-variant">Start DevDock when you log in.</p>
             </div>
             <button
               role="switch"
@@ -105,6 +114,21 @@ export default function AppearanceSection({ autostart, onToggleAutostart, onErro
                 }`}
               />
             </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-md py-sm border-t border-outline-variant/30">
+            <div className="min-w-0">
+              <p className="font-body-md text-on-surface font-medium">Show DevDock shortcut</p>
+              <p className="font-body-sm text-on-surface-variant">
+                Works from any app, for example Ctrl+Alt+D. Leave empty to turn it off.
+              </p>
+            </div>
+            <TextField
+              value={shortcut}
+              onChange={onShortcutChange}
+              placeholder="Off"
+              className="w-40 shrink-0 font-code-sm"
+            />
           </div>
 
           <div className="flex items-center justify-between gap-md py-sm border-t border-outline-variant/30">
