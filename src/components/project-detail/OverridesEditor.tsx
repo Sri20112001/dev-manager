@@ -1,7 +1,10 @@
+import { useEffect, useRef, useState } from "react";
 import type { ProjectOverride } from "../../types";
 import Button from "../ui/Button";
 import { open } from "@tauri-apps/plugin-dialog";
 import { SlidersHorizontal, Save, X, FolderOpen } from "../ui/icons";
+
+type EnvRow = [key: string, value: string];
 
 interface OverridesEditorProps {
   override: ProjectOverride;
@@ -34,7 +37,15 @@ export default function OverridesEditor({
 }: OverridesEditorProps) {
   // Fallbacks & derived values
   const scripts = availableScripts.length > 0 ? availableScripts : [defaultScript];
-  const envEntries = Object.entries(override.env ?? {});
+  const [envRows, setEnvRows] = useState<EnvRow[]>(() => Object.entries(override.env ?? {}));
+  const emittedEnv = useRef(override.env);
+
+  useEffect(() => {
+    if (override.env === emittedEnv.current) return;
+    emittedEnv.current = override.env;
+    setEnvRows(Object.entries(override.env ?? {}));
+  }, [override.env]);
+
   const selectedScript = override.dev_script ?? defaultScript;
   const portValue = override.port ?? defaultPort ?? "";
 
@@ -88,34 +99,21 @@ export default function OverridesEditor({
     }
   };
 
-  // Environment variable handlers
-  const handleAddEnv = () => {
-    onOverrideChange({
-      ...override,
-      env: { ...(override.env ?? {}), "": "" },
-    });
+  // Rows are edited as a list so that typing a key which briefly matches
+  // another one cannot overwrite that variable.
+  const commitEnv = (rows: EnvRow[]) => {
+    const env = Object.fromEntries(rows);
+    emittedEnv.current = env;
+    setEnvRows(rows);
+    onOverrideChange({ ...override, env });
   };
 
-  const handleEnvKeyChange = (oldKey: string, newKey: string, value: string) => {
-    const nextEnv: Record<string, string> = {};
-    for (const [k, v] of Object.entries(override.env ?? {})) {
-      nextEnv[k === oldKey ? newKey : k] = k === oldKey ? value : v;
-    }
-    onOverrideChange({ ...override, env: nextEnv });
-  };
+  const handleAddEnv = () => commitEnv([...envRows, ["", ""]]);
 
-  const handleEnvValueChange = (key: string, value: string) => {
-    onOverrideChange({
-      ...override,
-      env: { ...(override.env ?? {}), [key]: value },
-    });
-  };
+  const handleEnvChange = (index: number, key: string, value: string) =>
+    commitEnv(envRows.map((row, i): EnvRow => (i === index ? [key, value] : row)));
 
-  const handleRemoveEnv = (key: string) => {
-    const nextEnv = { ...(override.env ?? {}) };
-    delete nextEnv[key];
-    onOverrideChange({ ...override, env: nextEnv });
-  };
+  const handleRemoveEnv = (index: number) => commitEnv(envRows.filter((_, i) => i !== index));
 
   return (
     <section
@@ -256,14 +254,14 @@ export default function OverridesEditor({
           </button>
         </div>
 
-        {envEntries.map(([key, value], index) => (
+        {envRows.map(([key, value], index) => (
           <div key={index} className="flex items-center gap-2">
             <input
               type="text"
               value={key}
               placeholder="KEY"
               aria-label={`Environment variable key ${index + 1}`}
-              onChange={(e) => handleEnvKeyChange(key, e.target.value, value)}
+              onChange={(e) => handleEnvChange(index, e.target.value, value)}
               className={`flex-1 ${inputClass}`}
             />
             <input
@@ -271,12 +269,12 @@ export default function OverridesEditor({
               value={value}
               placeholder="VALUE"
               aria-label={`Environment variable value for ${key || "new variable"}`}
-              onChange={(e) => handleEnvValueChange(key, e.target.value)}
+              onChange={(e) => handleEnvChange(index, key, e.target.value)}
               className={`flex-1 ${inputClass}`}
             />
             <button
               type="button"
-              onClick={() => handleRemoveEnv(key)}
+              onClick={() => handleRemoveEnv(index)}
               aria-label={`Remove environment variable ${key}`}
               className="text-error transition-all hover:brightness-110"
             >
@@ -285,7 +283,7 @@ export default function OverridesEditor({
           </div>
         ))}
 
-        {envEntries.length === 0 && (
+        {envRows.length === 0 && (
           <div className="bg-surface-container-lowest border-outline-variant font-body-sm text-on-surface-variant rounded-lg border border-dashed px-md py-sm">
             No environment variables configured.
           </div>

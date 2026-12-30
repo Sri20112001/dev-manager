@@ -60,9 +60,9 @@ function Sparkline({ label, values, max, format }: {
         ) : (
           <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="h-20 w-full" preserveAspectRatio="none">
             <g className="text-on-surface">{gridLines()}</g>
-            <polygon points={area} className="fill-primary/15" />
-            <polyline
-              points={path}
+            <path d={area} className="fill-primary/15" />
+            <path
+              d={path}
               fill="none"
               className="stroke-primary"
               strokeWidth="2"

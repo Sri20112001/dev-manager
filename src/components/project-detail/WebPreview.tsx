@@ -18,7 +18,7 @@ export default function WebPreview({ port, name }: WebPreviewProps) {
   const url = `http://localhost:${port}`;
 
   return (
-    <section className="rounded-2xl border border-outline-variant/40 bg-surface-container-low/80 overflow-hidden flex flex-col">
+    <section className="rounded-2xl border border-outline-variant/40 bg-surface-container-low/80 overflow-hidden flex flex-col shrink-0">
       <div className="flex items-center gap-2.5 px-4 py-2.5 border-b border-outline-variant/40">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
           <MonitorSmartphone className="w-4 h-4" />

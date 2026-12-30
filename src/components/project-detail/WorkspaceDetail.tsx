@@ -8,6 +8,7 @@ import type { ProcessMetric } from "../../hooks/useProcessMetrics";
 import Button from "../ui/Button";
 import FrameworkIcon from "../ui/FrameworkIcon";
 import { useToast } from "../ui/Toast";
+import { formatLogTime } from "../../utils/logs";
 import {
   ArrowDown,
   ArrowLeft,
@@ -112,9 +113,9 @@ function MiniChart({ values, max, color }: { values: number[]; max: number; colo
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-10 w-full" preserveAspectRatio="none">
-      <polygon points={area} className={fill} />
-      <polyline
-        points={line}
+      <path d={area} className={fill} />
+      <path
+        d={line}
         fill="none"
         className={stroke}
         strokeWidth="1.5"
@@ -609,8 +610,8 @@ export default function WorkspaceDetail({ project }: { project: Project }) {
                     isErr ? "bg-rose-900/10 border-l-2 border-rose-500" : isWarn ? "bg-amber-900/10 border-l-2 border-amber-500" : ""
                   }`}
                 >
-                  <span className="text-outline w-[140px] flex-shrink-0 select-none">
-                    {new Date(log.timestamp).toISOString().replace("T", " ").slice(0, 19)}Z
+                  <span className="text-outline w-[72px] flex-shrink-0 select-none">
+                    {formatLogTime(log.timestamp)}
                   </span>
                   <span className={`${prefixColor} w-[64px] flex-shrink-0 select-none`}>
                     [{log.project_name ?? log.project_id}]
